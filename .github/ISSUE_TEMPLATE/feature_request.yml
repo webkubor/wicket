@@ -1,0 +1,24 @@
+name: 功能建议 / Feature Request
+description: 提出新功能、新邮箱/Agent 支持或体验优化想法
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想解决什么场景？
+      placeholder: 例如：每天要从多个企业邮箱里让 Codex 提取发票，希望支持按附件类型授权……
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的使用方式
+      placeholder: 简单描述你觉得最顺手的交互或命令
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充信息（可选）
+      placeholder: 相关邮箱服务商、AI Agent 名称、截图或参考资料

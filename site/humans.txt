@@ -1,0 +1,16 @@
+/* TEAM */
+Author: webkubor
+GitHub: https://github.com/webkubor
+X: https://x.com/doctorDacker
+Site: https://wicket.webkubor.online/
+
+/* PROJECT */
+Name: Wicket
+License: MIT
+Source: https://github.com/webkubor/wicket
+Philosophy: Open-source Mac mail client built for privacy from day one — for you and your AI agents.
+
+/* TECHNOLOGY */
+Desktop: Tauri v2, Vue 3, TypeScript
+CLI & MCP: Python 3.9+ (standard library only)
+Site: Vanilla HTML, CSS, JavaScript (zero third-party CDN fonts or trackers)

@@ -17,8 +17,8 @@ fi
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/en" "$stage/assets/brand" "$stage/assets/shots" "$stage/assets/sponsor"
-cp site/_redirects site/{index,contact,privacy,refund,terms}.html site/{app,film}.js site/{style,product}.css \
-  site/{apple-touch-icon,favicon-32}.png site/{install-agent.sh,llms.txt,robots.txt,sitemap.xml,skill.md} "$stage/"
+cp site/_redirects site/_headers site/{index,contact,privacy,refund,terms}.html site/{app,film}.js site/{style,product}.css \
+  site/{apple-touch-icon,favicon-32}.png site/{install-agent.sh,llms.txt,humans.txt,robots.txt,sitemap.xml,skill.md} "$stage/"
 cp site/en/index.html "$stage/en/"
 cp site/assets/og{,-en}.png "$stage/assets/"
 cp site/assets/brand/{favicon,logo,logo-white,mascot-hello,mascot-key,mascot-peek}.svg "$stage/assets/brand/"

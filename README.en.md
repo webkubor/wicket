@@ -4,9 +4,14 @@
 
 # Wicket
 
+[![CI](https://github.com/webkubor/wicket/actions/workflows/ci.yml/badge.svg)](https://github.com/webkubor/wicket/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-111111.svg)](LICENSE)
+[![macOS 11+ Apple Silicon](https://img.shields.io/badge/macOS-11%2B%20Apple%20Silicon-111111.svg)](https://wicket.webkubor.online/en/#install)
+[![Agent MCP + Skill](https://img.shields.io/badge/Agent-MCP%20%2B%20Skill-111111.svg)](https://wicket.webkubor.online/en/#agent)
+
 **One Mac inbox for all your accounts. Copy sign-in codes from the message list, search across accounts and let Claude Code or Codex draft replies to selected mail.**
 
-[Download for Apple Silicon](https://wicket.webkubor.online/en/#install) · [Interactive demo](https://wicket.webkubor.online/en/#film) · [Connect an agent](#connect-an-agent-in-3-steps) · [中文](README.md)
+[Download for Apple Silicon](https://wicket.webkubor.online/en/#install) · [Interactive demo](https://wicket.webkubor.online/en/#film) · [Quick Start](#quick-start) · [中文](README.md)
 
 Free and open source · [MIT](LICENSE) · macOS 11+ · Chinese interface
 
@@ -64,7 +69,7 @@ These controls apply to Wicket’s MCP tools. An agent with unrestricted shell a
 </tr>
 </table>
 
-## Install
+## Quick Start
 
 **Get the app (recommended)**
 
@@ -75,6 +80,12 @@ These controls apply to Wicket’s MCP tools. An agent with unrestricted shell a
 > Wicket isn't notarized by Apple yet, so macOS stops it the first time. You can also click Open Anyway in System Settings → Privacy & Security. After that it opens normally, and in-app updates verify their signature before installing. On an Intel Mac, [build from source](desktop/README.md#构建-app).
 
 The `wicket` CLI comes inside the app. Adding a mailbox doesn't use your login password: Gmail needs an app password, 163/126 a client authorization code, QQ an authorization code.
+
+**Connect local AI agents in one command (installs Skill + writes MCP config)**
+
+```bash
+curl -fsSL https://wicket.webkubor.online/install-agent.sh | bash
+```
 
 **Just the CLI** (Python 3.9+, no third-party dependencies)
 
@@ -108,11 +119,14 @@ wicket-tui                            # terminal UI
 
 Full commands, mail channels, config and known limits: [docs/cli.md](docs/cli.md). JSON format: [docs/json-contract.md](docs/json-contract.md). Authenticator: [docs/totp.md](docs/totp.md). (Docs are in Chinese.)
 
-## Compatibility and updates
+## FAQ & Troubleshooting
 
-Outlook, Hotmail and Exchange are currently unsupported. The prebuilt app is for Apple Silicon Macs.
+- **macOS says the app can't be opened**: Wicket is not notarized by Apple yet. Right-click `Wicket.app` in Finder → Open → Open, or allow it in System Settings → Privacy & Security.
+- **Mailbox sign-in fails**: Use an app password (Gmail) or client authorization code (163/126/QQ), not your web login password.
+- **Prevent agents from bypassing MCP**: Block `wicket` and `security` shell commands in your agent's permission settings and leave only the MCP server enabled.
+- **Compatibility**: macOS 11+ only (prebuilt app for Apple Silicon); Outlook, Hotmail and Exchange are currently unsupported.
 
-[FAQ](https://wicket.webkubor.online/en/#faq) · [Changelog](CHANGELOG.md) · [Report a security issue](SECURITY.md)
+API & reference docs: [CLI reference](docs/cli.md) · [JSON contract](docs/json-contract.md) · [Permission model](docs/agent-gate.md) · [Full FAQ](https://wicket.webkubor.online/en/#faq) · [Changelog](CHANGELOG.md) · [Report a security issue](SECURITY.md)
 
 ## Contributing
 

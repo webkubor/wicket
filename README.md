@@ -4,11 +4,14 @@
 
 # Wicket
 
+[![CI](https://github.com/webkubor/wicket/actions/workflows/ci.yml/badge.svg)](https://github.com/webkubor/wicket/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-111111.svg)](LICENSE)
+[![macOS 11+ Apple Silicon](https://img.shields.io/badge/macOS-11%2B%20Apple%20Silicon-111111.svg)](https://wicket.webkubor.online/#install)
+[![Agent MCP + Skill](https://img.shields.io/badge/Agent-MCP%20%2B%20Skill-111111.svg)](https://wicket.webkubor.online/#agent)
+
 **免费开源的 Mac 邮箱。多个账号一起搜，登录验证码点一下就能复制。还可以让 Claude Code 或 Codex 只看指定来信，帮你起草回复。**
 
-[下载 Mac 版](https://wicket.webkubor.online/#install) · [看交互演示](https://wicket.webkubor.online/#film) · [接入 Agent](#接入-agent3-步) · [English](README.en.md)
-
-Apple Silicon · macOS 11+ · [MIT 开源协议](LICENSE)
+[下载 Mac 版](https://wicket.webkubor.online/#install) · [看交互演示](https://wicket.webkubor.online/#film) · [快速开始](#快速开始) · [English](README.en.md)
 
 </div>
 
@@ -64,7 +67,7 @@ Apple Silicon · macOS 11+ · [MIT 开源协议](LICENSE)
 </tr>
 </table>
 
-## 安装
+## 快速开始
 
 **下载 App（推荐）**
 
@@ -75,6 +78,12 @@ Apple Silicon · macOS 11+ · [MIT 开源协议](LICENSE)
 > Wicket 还没经过 Apple 公证，所以 macOS 第一次会拦一下。也可以去「系统设置 → 隐私与安全性」点「仍要打开」。之后正常双击，App 内更新会先验签再安装。Intel Mac 需要[从源码构建](desktop/README.md#构建-app)。
 
 App 里自带命令行 `wicket`，下载就能用。添加邮箱时要的不是登录密码：Gmail 要「应用专用密码」，163/126 要「客户端授权码」，QQ 要「授权码」。
+
+**装完 App 后一键接上本机 AI Agent（自动装 Skill + 写 MCP 配置）**
+
+```bash
+curl -fsSL https://wicket.webkubor.online/install-agent.sh | bash
+```
 
 **只要命令行**（Python 3.9+，零第三方依赖）
 
@@ -112,11 +121,14 @@ wicket-tui                           # 终端界面
 
 完整命令、读信通道、配置文件和硬约束见 [docs/cli.md](docs/cli.md)，JSON 格式见 [docs/json-contract.md](docs/json-contract.md)，身份验证器见 [docs/totp.md](docs/totp.md)，邮件日报与飞书 / 企业微信推送见 [docs/digest.md](docs/digest.md)，Agent Mail 与 Cloudflare 转发地址见 [docs/agent-mail-and-aliases.md](docs/agent-mail-and-aliases.md)。
 
-## 兼容性与更新
+## 常见问题与排查
 
-暂不支持 Outlook、Hotmail 和 Exchange。官网安装包适用于 Apple Silicon Mac。
+- **macOS 提示「无法打开」或「无法验证开发者」**：Wicket 尚未经过 Apple 公证，首次打开请在 Finder 中右键 `Wicket.app` →「打开」→ 再点「打开」，或到「系统设置 → 隐私与安全性」点「仍要打开」。
+- **添加邮箱报认证失败**：不要填网页登录密码。Gmail 需「应用专用密码」、163/126 需「客户端授权码」、QQ 需「授权码」，在对应邮箱网页端开启 IMAP 后生成即可。
+- **不想让 Agent 绕过 MCP 门禁**：在 Claude Code / Codex 等工具的权限配置中禁掉 `wicket` 与 `security` 终端命令，仅保留 MCP 入口。
+- **兼容性**：仅支持 macOS 11+（官网预编译包为 Apple Silicon）；暂不支持 Outlook、Hotmail 和 Exchange。
 
-[常见问题](https://wicket.webkubor.online/#faq) · [更新日志](CHANGELOG.md) · [报告安全问题](SECURITY.md)
+更多文档与 API / 配置参考：[命令参考](docs/cli.md) · [JSON 契约](docs/json-contract.md) · [授权规则](docs/agent-gate.md) · [官网完整 FAQ](https://wicket.webkubor.online/#faq) · [更新日志](CHANGELOG.md) · [报告安全问题](SECURITY.md)
 
 ## 参与
 

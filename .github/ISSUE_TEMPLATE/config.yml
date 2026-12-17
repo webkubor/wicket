@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 常见问题与使用指引（FAQ）
+    url: https://wicket.webkubor.online/#faq
+    about: 安装、授权码获取、Agent MCP 接入与常见排查
+  - name: 报告安全漏洞（私下联系）
+    url: https://github.com/webkubor/wicket/blob/main/SECURITY.md
+    about: 涉及安全漏洞或隐私问题请勿公开开 Issue，请按 SECURITY.md 私下报告
