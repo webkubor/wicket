@@ -1,0 +1,105 @@
+title = "Wicket secret and privacy checks"
+
+[extend]
+useDefault = true
+
+# Match exact non-secret fixtures only. Real credentials in test files must still fail.
+[[allowlists]]
+condition = "AND"
+paths = ['''(^|/)desktop/src/library\.ts$''']
+regexTarget = "match"
+regexes = ['''^storageKey = "wicket\.favorites\.v1"$''']
+
+[[allowlists]]
+condition = "AND"
+paths = ['''(^|/)tests/test_digest\.py$''']
+regexes = ['''^abcdef12-3456$''']
+
+[[rules]]
+id = "wicket-mail-password"
+description = "Mail account or application password"
+regex = '''(?i)(?:\b(?:(?:wicket|mail|email|gmail|smtp|imap|pop3|app|application)[_ .-]*){0,3}(?:pass(?:word|wd)?|pwd)\b|(?:邮箱|应用专用|客户端)?(?:授权码|密码))["']?[ \t]*[:=：][ \t]*["']?([a-z0-9_!@#$%^&*+./~?=-]{8,}|[a-z]{4}(?: [a-z]{4}){3})'''
+secretGroup = 1
+[[rules.allowlists]]
+regexes = ["^(?:fixPassword|changePasswordFromCheck|password|Password|read_secret|os[.]getenv|find-generic-password)$"]
+
+[[rules]]
+id = "wicket-oauth-refresh"
+description = "OAuth refresh token"
+regex = '''(?i)(?:refresh[_ -]?token|refreshToken)["']?\s*[:=]\s*["']?([a-z0-9_+./~=-]{12,})'''
+secretGroup = 1
+
+[[rules]]
+id = "wicket-otp-seed"
+description = "OTP seed or enrollment link"
+regex = '''(?i)(?:[?&]secret=|\b(?:totp|hotp|otp)[_ .-]*(?:secret|seed|key)|(?:secret|seed)\b["']?\s*[:=])["']?[ \t:=]*["']?([a-z2-7]{16,}=*)\b'''
+secretGroup = 1
+
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(^|/)tests/test_totp\.py$''']
+regexes = ['''^JBSWY3DPEHPK3PXP$''']
+
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(^|/)desktop/dev/fake\-data\.json$''']
+regexes = ['''^(abcdefghijklmnopqrst)$''']
+
+[[rules]]
+id = "wicket-otp-transfer"
+description = "Authenticator migration QR data"
+regex = '''(?i)otpauth-migration://[^\s"'<>]*[?&]data=([a-z0-9%_+/=-]{12,})'''
+secretGroup = 1
+
+[[rules]]
+id = "wicket-bot-webhook"
+description = "Bot webhook with delivery credential"
+regex = '''(?i)https://(?:open\.(?:feishu\.cn|larksuite\.com)/open-apis/bot/v2/hook/|qyapi\.weixin\.qq\.com/cgi-bin/webhook/send\?key=|oapi\.dingtalk\.com/robot/send\?access_token=)([a-z0-9_-]{12,})'''
+secretGroup = 1
+
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(^|/)tests/test_digest\.py$''']
+regexes = ['''^(abcdef12|abcdef12\-3456)$''']
+
+[[rules]]
+id = "wicket-personal-mailbox"
+description = "Personal mailbox on a consumer mail provider"
+regex = '''(?i)\b([a-z0-9][a-z0-9_.+%-]{2,}@(gmail|googlemail|icloud|me|mac|outlook|hotmail|live|yahoo|protonmail|proton|163|126|qq|foxmail)\.com)\b'''
+secretGroup = 1
+[[rules.allowlists]]
+regexes = ['''(?i)^(?:you|user|name|alice|someone|noreply|other|mail|work|demo(?:\.work)?|sample[0-9]{0,2}|test|example)@''']
+
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(^|/)desktop/src\-tauri/src/lib\.rs$''']
+regexes = ['''^(new\.box@gmail\.com|other@gmail\.com)$''']
+
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(^|/)desktop/src/senderLogos\.test\.ts$''']
+regexes = ['''^(friend@gmail\.com)$''']
+
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(^|/)tests/fixtures/sender\-rules\-cases\.json$''']
+regexes = ['''^(friend@gmail\.com)$''']
+
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(^|/)tests/test_alias\.py$''']
+regexes = ['''^(else@gmail\.com)$''']
+
+# The initial source snapshot predates address redaction. Only these files in
+# that commit are exempt from the personal-mailbox rule, never future changes.
+[[rules.allowlists]]
+condition = "AND"
+commits = ["d1776021f3383b10ea029286d0112855b25b3446"]
+paths = ['''^(desktop/dev/fake-wicket|desktop/src/mock\.ts|docs/json-contract\.md)$''']
+
+[[rules]]
+id = "wicket-private-home"
+description = "Private home folder"
+regex = '''/(?:Users|home)/[a-zA-Z0-9._-]+/'''
+[[rules.allowlists]]
+regexes = ['''^/(Users|home)/(me|user|example|demo|runner)/$''']

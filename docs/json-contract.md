@@ -110,7 +110,7 @@ imap 通道的 `list` / `search` 每行另有 `to`（收件地址）和 `alias`�
 `wicket account discover --json` → 本机其他邮件 App 里登录过的邮箱，桌面端用来一键填地址：
 
 ```json
-[{"email": "dockerkubor@163.com", "provider": "163", "source": "网易邮箱大师", "bound": false}]
+[{"email": "sample1@example.org", "provider": "163", "source": "网易邮箱大师", "bound": false}]
 ```
 
 只读网易邮箱大师的数据目录名，不读邮件和密码。`bound=true` 表示已经绑定过。`provider` 认不出时为 `null`。

@@ -4,6 +4,12 @@ Wicket 是开源的（MIT）。用着顺手，给仓库点个 Star 就是最直�
 
 Wicket is open source (MIT). A Star is the simplest way to support it; if something bugs you, I want to hear it even more.
 
+## 提交前 / Before committing
+
+请先按 [安全说明](SECURITY.md) 安装 Gitleaks 和本仓 Git 钩子。测试只用虚构账号，截图先打码。发现真实凭据请私下报告。
+
+Install Gitleaks and the repository hooks using [SECURITY.md](SECURITY.md). Use fictional accounts, redact screenshots and report exposed credentials privately.
+
 ## 反馈问题或想法 / Bugs and ideas
 
 [开个 issue](https://github.com/webkubor/wicket/issues/new)，写清三件事就够：

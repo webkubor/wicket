@@ -10,3 +10,34 @@ site/assets/video/*.mp4
 
 # wrangler 本地缓存，不入库
 .wrangler/
+
+# Local mail, authentication data and exported credentials
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+*.eml
+*.emlx
+*.mbox
+*.pst
+*.ost
+*.keychain*
+*.p12
+*.pfx
+*.pem
+*.key
+*.kdbx
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+.config/wicket/
+accounts.json
+credentials.json
+oauth_tokens.json
+tokens.json
+client_secret*.json

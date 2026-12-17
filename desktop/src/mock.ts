@@ -213,7 +213,7 @@ async function handleAccount(args: string[], stdin?: string): Promise<unknown> {
       return data.providers.map(({ fail_hint: _h, ...p }) => p) satisfies Provider[];
     case "discover": {
       const bound = new Set(accountsNow().map((x) => x.email));
-      return ["dockerkubor@163.com", "luminaagent@163.com", "sample65@163.com", "sample65@gmail.com"]
+      return ["sample1@example.org", "sample2@example.org", "sample65@163.com", "sample65@gmail.com"]
         .map((e) => ({ email: e, provider: e.endsWith("@gmail.com") ? "gmail" : "163", source: "网易邮箱大师", bound: bound.has(e) }))
         .sort((x, y) => Number(x.bound) - Number(y.bound));
     }

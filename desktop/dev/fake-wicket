@@ -344,7 +344,7 @@ def account_providers(a, data, st):
 def account_discover(a, data, st):
     return [{"email": e, "provider": "gmail" if e.endswith("@gmail.com") else "163",
              "source": "网易邮箱大师", "bound": False}
-            for e in ("dockerkubor@163.com", "luminaagent@163.com")]
+            for e in ("sample1@example.org", "sample2@example.org")]
 
 
 def account_add(a, data, st):
