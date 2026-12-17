@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Wicket：你和你的 AI Agent 共用的 Mac 邮箱 | 免费开源</title>
-<meta name="description" content="Wicket 是人和 AI Agent 都能用的 Mac 邮箱 App，免费开源。你在 App 里把多个 Gmail、163、126、QQ 邮箱放进一个窗口，验证码一键复制，内置两步验证身份验证器；Claude Code、Codex、Cursor 等 Agent 经 MCP 读信、写草稿，每次都要你批准，全程审计。">
+<meta name="description" content="Wicket 是人和 AI Agent 都能用的 Mac 邮箱 App，免费开源。你在 App 里把多个 Gmail、163、126、QQ 邮箱放进一个窗口，验证码一键复制，内置两步验证身份验证器；Claude Code、Codex、Cursor 等 Agent 经 MCP 读信、写草稿，按范围和时长授权，全程审计。">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1c1c1c" media="(prefers-color-scheme: dark)">
@@ -42,7 +42,7 @@
   "@type": "SoftwareApplication",
   "name": "Wicket",
   "alternateName": ["wicket", "Mailctl"],
-  "description": "Wicket 是人和 AI Agent 都能用的 Mac 邮箱 App，免费开源。你在 App 里把多个 Gmail、163、126、QQ 邮箱放进一个窗口，验证码一键复制，内置两步验证身份验证器；Claude Code、Codex、Cursor 等 Agent 经 MCP 读信、写草稿，每次都要你批准，全程审计。",
+  "description": "Wicket 是人和 AI Agent 都能用的 Mac 邮箱 App，免费开源。你在 App 里把多个 Gmail、163、126、QQ 邮箱放进一个窗口，验证码一键复制，内置两步验证身份验证器；Claude Code、Codex、Cursor 等 Agent 经 MCP 读信、写草稿，按范围和时长授权，全程审计。",
   "url": "https://wicket.webkubor.online/",
   "inLanguage": "zh-CN",
   "operatingSystem": "macOS 11.0+ (Apple Silicon)",
@@ -75,7 +75,7 @@
     "One-click copy of email verification codes",
     "Built-in TOTP authenticator with Google Authenticator import",
     "Passwords and secrets stored in the macOS Keychain",
-    "AI agent access over MCP: request first, user approval, drafts only, audit log",
+    "AI agent access over MCP: request first, user approval, optional direct sending, audit log",
     "Detects installed AI agents (Claude Code, Codex, Cursor and more) and connects them in one click",
     "Bundled command-line tool wicket (Python standard library, zero dependencies)",
     "15 Morandi color palettes from the Bloom palette, light and dark",
@@ -102,7 +102,7 @@
       "name": "怎么让 AI Agent（比如 Claude Code）安全地读我的邮件？",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "让 Agent 通过 Wicket 的 MCP 入口 wicket mcp --agent <名字> 读写邮件。Agent 动手前必须先提交申请，Wicket 弹出审批框，由你决定允许哪些账号、能做什么（读邮件 / 标已读 / 写草稿）、只看哪些发件人或主题、多久过期。Agent 不能直接发信，只能写草稿，你在 App 里点「发送」才会发出。每次调用都写进审计日志。Wicket 还能找到本机装了哪些 Agent，一键写好它们的 MCP 配置。注意这是策略层：能跑 shell 的 Agent 仍可能绕过，所以要在 Agent 的权限设置里禁掉 wicket 和 security 命令，只留 MCP。"
+        "text": "让 Agent 通过 Wicket 的 MCP 入口 wicket mcp --agent <名字> 读写邮件。Agent 动手前必须先提交申请，Wicket 弹出审批框，由你决定允许哪些账号、能做什么（读邮件 / 标已读 / 写草稿）、只看哪些发件人或主题、多久过期。只有写草稿权限时，回复等你确认。另给发件账号的「直接发信」权限后，创建草稿就会立即发出。每次调用都写进审计日志。Wicket 还能找到本机装了哪些 Agent，一键写好它们的 MCP 配置。注意这是策略层：能跑 shell 的 Agent 仍可能绕过，所以要在 Agent 的权限设置里禁掉 wicket 和 security 命令，只留 MCP。"
       }
     },
     {
@@ -206,7 +206,7 @@
         <p class="sub" data-in="0.452" data-out="0.532">Agent 走小门。Claude Code、Codex 想读信，得先来敲门。</p>
         <p class="sub" data-in="0.537" data-out="0.601">开不开由你：看哪个邮箱、什么范围、多久，你批准了才算。</p>
         <p class="sub" data-in="0.605" data-out="0.652">门开了，它也只能读你批准的那几封。</p>
-        <p class="sub" data-in="0.656" data-out="0.698">回信它只能写成草稿，放在门口，等你点「发送」。</p>
+        <p class="sub" data-in="0.656" data-out="0.698">只给写草稿权限，回信就等你点「发送」。</p>
       </li>
       <li class="ch" data-short="安全" data-start="0.7" data-key="0.835">
         <h2 class="ch-name">第 5 章 · 钥匙串、审计日志、一键打码</h2>
@@ -257,7 +257,7 @@
       <ul class="gate-points" data-reveal>
         <li><b>只给它要的那一块</b>限定账号，还能限定发件人、主题或收件地址。比如只看发到 support@example.org 的信，其他邮件它看不到。</li>
         <li><b>到点就收回</b>时长由你定，可以改短；过期或你点「撤销」立刻失效。</li>
-        <li><b>只能写草稿，发信要你点</b>Agent 写的每封信都先放进「Agent 授权」，你看过点「发送」才会发出。</li>
+        <li><b>发信权限单独给</b>只给写草稿权限，回信等你确认。另给「直接发信」权限，创建草稿就会立即发出。</li>
         <li><b>全程有记录</b>每次读、标记、写草稿都写进审计日志。</li>
       </ul>
       <figure class="gate-shot" data-reveal style="--i:1">
@@ -396,7 +396,7 @@
               <button class="prompt-copy" type="button" data-copy-text="搜一下上个月 Cloudflare 的账单邮件，把金额和日期列给我">复制</button>
             </li>
           </ul>
-          <p class="agent-note">发出去后，Wicket 会弹出审批框；你点「批准」它才开始读，写好的回复只存草稿等你点发送。</p>
+          <p class="agent-note">发出去后，Wicket 会弹出审批框；你点「批准」它才开始读，只给写草稿权限时，回复会等你确认。</p>
         </div>
 
         <div class="agent-links">
@@ -435,7 +435,7 @@ args = ["mcp", "--agent", "codex"]</code></pre></div>
       </details>
       <details>
         <summary>怎么让 AI Agent（比如 Claude Code）安全地读我的邮件？</summary>
-        <p>让 Agent 通过 Wicket 的 MCP 入口 wicket mcp --agent &lt;名字&gt; 读写邮件。Agent 动手前必须先提交申请，Wicket 弹出审批框，由你决定允许哪些账号、能做什么（读邮件 / 标已读 / 写草稿）、只看哪些发件人或主题、多久过期。Agent 不能直接发信，只能写草稿，你在 App 里点「发送」才会发出。每次调用都写进审计日志。Wicket 还能找到本机装了哪些 Agent，一键写好它们的 MCP 配置。注意这是策略层：能跑 shell 的 Agent 仍可能绕过，所以要在 Agent 的权限设置里禁掉 wicket 和 security 命令，只留 MCP。</p>
+        <p>让 Agent 通过 Wicket 的 MCP 入口 wicket mcp --agent &lt;名字&gt; 读写邮件。Agent 动手前必须先提交申请，Wicket 弹出审批框，由你决定允许哪些账号、能做什么（读邮件 / 标已读 / 写草稿）、只看哪些发件人或主题、多久过期。只有写草稿权限时，回复等你确认。另给发件账号的「直接发信」权限后，创建草稿就会立即发出。每次调用都写进审计日志。Wicket 还能找到本机装了哪些 Agent，一键写好它们的 MCP 配置。注意这是策略层：能跑 shell 的 Agent 仍可能绕过，所以要在 Agent 的权限设置里禁掉 wicket 和 security 命令，只留 MCP。</p>
       </details>
       <details>
         <summary>Mac 上有没有的两步验证身份验证器，能从 Google Authenticator 迁移？</summary>

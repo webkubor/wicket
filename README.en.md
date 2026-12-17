@@ -4,13 +4,11 @@
 
 # Wicket
 
-**The Mac mail app for you and your AI agents. You get every inbox in one window and codes in one click; Claude Code and Codex read mail and write drafts over MCP, only after you approve. Free and open source.**
+**One Mac inbox for all your accounts. Copy sign-in codes from the message list, search across accounts and let Claude Code or Codex draft replies to selected mail.**
 
-[![Release](https://img.shields.io/badge/download-macOS-1b1b1b)](https://wicket.webkubor.online/en/#install)
-[![License: MIT](https://img.shields.io/badge/license-MIT-1b1b1b)](./LICENSE)
-[![Platform](https://img.shields.io/badge/platform-macOS%2011%2B%20·%20Apple%20Silicon-1b1b1b?logo=apple&logoColor=white)](https://wicket.webkubor.online/en/#install)
+[Download for Apple Silicon](https://wicket.webkubor.online/en/#install) · [Interactive demo](https://wicket.webkubor.online/en/#film) · [Connect an agent](#connect-an-agent-in-3-steps) · [中文](README.md)
 
-[Website](https://wicket.webkubor.online/en/) · [Watch the 46-second film](https://wicket.webkubor.online/en/#film) · [Download](https://wicket.webkubor.online/en/#install) · [中文](README.md)
+Free and open source · [MIT](LICENSE) · macOS 11+ · Chinese interface
 
 </div>
 
@@ -19,56 +17,45 @@
   <img src="docs/assets/inbox-light.png" alt="Wicket's main window: two Gmail accounts and a 163 account on the left, All Inboxes in the middle with verification codes shown in the list, a GitHub sign-in code email open on the right">
 </picture>
 
-> Heads-up: the app's interface is in Chinese for now. The docs and this README are in English.
+## Try it with one mailbox
 
-## Agents read your mail only when you say yes
+Add Gmail, QQ, 163 or 126, or [connect Feishu or Lark](docs/lark-mail.md) with the official CLI. Search for a service name in All Inboxes. If Wicket detects a sign-in code, click it to copy without opening the message. No AI setup required.
 
-Want Claude Code or Codex to fetch a sign-in code or answer support mail, without handing over your mail password? In Wicket, agents never see the password. They ask over MCP, and every request opens this dialog:
+## Let an agent draft support replies
+
+Connect your agent over MCP, the protocol it uses to call Wicket tools. Start with a test mailbox and a request like this:
+
+> Request one hour of read and draft access to my test inbox. Filter incoming mail by recipient `support@example.org`. Summarize the latest request and draft a reply for review. Do not request direct sending.
+
+Replace the address with your own. Check the actual permissions in the approval dialog before accepting.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/gate-dialog-dark.png">
   <img src="docs/assets/gate-dialog-light.png" alt="Approval dialog: the agent vex wants to read mail and write drafts in a 163 inbox, limited to mail sent to a support@ address, so it can draft replies for you to check, for 24 hours. A note says writing a draft does not send it. Buttons: Later, Deny, Approve">
 </picture>
 
-- **Who, what and why**: the dialog names the agent, whether it wants to read mail or write drafts, and its reason.
-- **Only the slice it asked for**: scoped to accounts, and optionally to a sender, a subject or a recipient address. Limit it to mail sent to support@example.org and it sees nothing else.
-- **Access runs out**: you set the duration and can shorten it. Expired or revoked access stops at once.
-- **Drafts only, you press Send**: every message an agent writes waits in Agent Access until you click Send.
-- **Everything is logged**: every read, mark and draft goes into an audit log.
+- **Read access** lasts for the approved scope and time. Matching reads do not trigger another prompt. Sender, subject and recipient filters use substring matching.
+- **Draft access** leaves replies for you to review and send. Check for existing grants too. If the agent also has **direct send** for that sending account, creating a draft sends the message immediately.
+- **Review and revoke** access in Agent Access. The audit log records tool calls, including denied requests.
 
-Everything you approved, and everything still waiting, is on the Agent Access page. One row per agent: which mailbox it can read, the scope, and how long is left. Revoke any of them at any time.
+These controls apply to Wicket’s MCP tools. An agent with unrestricted shell access can bypass them. Give it only the MCP connection for this workflow. Mail it reads may reach its model provider.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/gate-dark.png">
   <img src="docs/assets/gate-light.png" alt="Agent Access page: Claude Code is approved to read mail from github.com only, Hermes, my-bot and vex are waiting for approval, Cursor and others are not connected yet">
 </picture>
 
-Setup is below: [Connect an agent in 3 steps](#connect-an-agent-in-3-steps).
+[Connect an agent](#connect-an-agent-in-3-steps) · [Permission model](docs/agent-gate.md)
 
-## Why I built it
+## More features
 
-I juggle several inboxes, Gmail and 163 among them. Work mail lived in Apple Mail, Gmail in a Chrome tab, 163 in NetEase Mail Master. Checking who wrote to me meant clicking through all of them.
-
-Verification codes were the worst part. A sign-in page counting down, me flipping between three inboxes, then selecting six digits by hand.
-
-Then I started handing work to Claude Code. Having it read mail and fetch codes is genuinely useful, but I didn't want to give it my mail password. With that it could read my bills and DMs, and send mail as me.
-
-So I built Wicket: one mailbox for me and for my agents. A wicket is the small door cut into a big gate: **I use the gate. Agents get the wicket, and I decide whether it opens.**
-
-## What it does
-
-<table>
-<tr><td width="56"><img src="docs/assets/icons/inbox.svg" width="40" alt=""></td><td><b>Every inbox, one list</b><br>Multiple Gmail, 163, 126 and QQ accounts in one window. All Inboxes shows everything at once and one search covers it all. Direct IMAP to your mail servers, nothing in between.</td></tr>
-<tr><td><img src="docs/assets/icons/code.svg" width="40" alt=""></td><td><b>One-click verification codes</b><br>Wicket spots codes in your mail and shows them right in the list. Click to copy. The Codes view gathers the latest ones from every account.</td></tr>
-<tr><td><img src="docs/assets/icons/totp.svg" width="40" alt=""></td><td><b>Built-in 2FA authenticator</b><br>6-digit TOTP codes next to your email codes. Add by scanning, pasting or dropping a QR image, and move everything over from Google Authenticator in one go.</td></tr>
-<tr><td><img src="docs/assets/icons/wicket.svg" width="40" alt=""></td><td><b>AI agents use the wicket</b><br>Claude Code, Codex, Cursor and friends read and write mail over MCP only after they ask and you approve. They can only write drafts; you press Send. Every call is logged. Wicket finds the agents on your Mac and connects them in one click.</td></tr>
-<tr><td><img src="docs/assets/icons/inbox.svg" width="40" alt=""></td><td><b>Write in Markdown, send a formatted email</b><br>Headings, bold, lists, links, quotes and tables go out as a formatted HTML email, with a plain-text copy for mail apps that only show text. Drafts from agents work the same way. (Next release)</td></tr>
-<tr><td><img src="docs/assets/icons/inbox.svg" width="40" alt=""></td><td><b>Contacts</b><br>Keep several addresses per person, plus phone and WeChat. Type a name when composing to fill in the address and see whether each recipient is saved; save a sender from any message. Stored only on this Mac. (next release)</td></tr>
-<tr><td><img src="docs/assets/icons/redact.svg" width="40" alt=""></td><td><b>One-click redact</b><br>Before you share a screenshot, one click (<kbd>⇧⌘H</kbd>) blurs your addresses and codes. No more scribbling over them by hand.</td></tr>
-<tr><td><img src="docs/assets/icons/keychain.svg" width="40" alt=""></td><td><b>Secrets stay in the macOS Keychain</b><br>Mail passwords and 2FA secrets live in the Keychain; config files only hold references. No account, no Wicket server.</td></tr>
-<tr><td><img src="docs/assets/icons/palette.svg" width="40" alt=""></td><td><b>15 Morandi palettes</b><br>From the Bloom palette, light and dark. Frosted-glass sidebar, trackpad swipes and a <kbd>⌘K</kbd> command bar.</td></tr>
-<tr><td><img src="docs/assets/icons/terminal.svg" width="40" alt=""></td><td><b>A CLI, too</b><br>The app ships with the <code>wicket</code> command, built on the Python standard library alone. List, search, read, pull codes, and add <code>--json</code> for scripts and agents.</td></tr>
-</table>
+| Feature | What to try |
+| --- | --- |
+| Quick Look | Click an attachment name to preview a PDF, image, Word document or spreadsheet without saving it to Downloads. |
+| [Local contacts](docs/contacts.md) | Save a sender and find any of their addresses by name when composing. |
+| Markdown | Preview a formatted reply before sending. Wicket includes a plain-text copy. |
+| [Authenticator](docs/totp.md) | Keep rotating two-factor codes alongside email codes. Secrets are stored in macOS Keychain. |
+| Screenshot privacy | Press <kbd>⇧⌘H</kbd> to blur addresses and codes. Review the image before sharing. |
 
 <table>
 <tr>
@@ -101,10 +88,8 @@ git clone https://github.com/webkubor/wicket.git && cd wicket && ./install.sh
    ```json
    {"mcpServers": {"mail": {"command": "wicket", "args": ["mcp", "--agent", "claude-code"]}}}
    ```
-2. **Close the back door**: in the agent's permission settings, block the `wicket` and `security` shell commands and leave it only MCP. The wicket is a policy layer, not OS isolation; an agent with a shell could otherwise walk around it.
-3. **Approve**: put the agent to work. When it asks, Wicket shows the approval dialog above, where you pick accounts, scope and duration. Drafts it writes go out only when you press Send.
-
-Rules and storage details: [docs/agent-gate.md](docs/agent-gate.md) (in Chinese).
+2. **Limit access** to the MCP tools. Keep unrestricted shell and Keychain access disabled for this agent.
+3. **Test** the request above. Approve read and draft only, review the reply in Wicket and revoke access when done.
 
 ## CLI cheat sheet
 
@@ -123,21 +108,11 @@ wicket-tui                            # terminal UI
 
 Full commands, mail channels, config and known limits: [docs/cli.md](docs/cli.md). JSON format: [docs/json-contract.md](docs/json-contract.md). Authenticator: [docs/totp.md](docs/totp.md). (Docs are in Chinese.)
 
-## FAQ
+## Compatibility and updates
 
-Supported providers, Outlook, Windows, where passwords are stored: see the [FAQ on the website](https://wicket.webkubor.online/en/#faq).
+Outlook, Hotmail and Exchange are currently unsupported. The prebuilt app is for Apple Silicon Macs.
 
-## Roadmap
-
-- [x] Unified inbox for many accounts, one-click codes
-- [x] Agent access over MCP, one-click connect for local agents
-- [x] Authenticator (0.6.0)
-- [x] Daily mail digest, pushed to Feishu / WeCom (0.7.0)
-- [x] Agent Mail, Cloudflare forwarding addresses, authenticator icons (0.8.0)
-- [x] One-click redact for screenshots
-- [x] Frosted glass, trackpad swipes, <kbd>⌘K</kbd> command bar
-
-Want something else? [Open an issue](https://github.com/webkubor/wicket/issues).
+[FAQ](https://wicket.webkubor.online/en/#faq) · [Changelog](CHANGELOG.md) · [Report a security issue](SECURITY.md)
 
 ## Contributing
 

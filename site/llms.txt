@@ -1,8 +1,8 @@
 # Wicket
 
-> 人和 AI Agent 都能用的 Mac 邮箱 App，开源免费，自带命令行 wicket。人在 App 里一个窗口管理多个 Gmail、163、126、QQ 邮箱，验证码一键复制，内置两步验证身份验证器；Claude Code、Codex、Cursor 等 AI Agent 经 MCP 读信、写草稿，每次都要用户批准，只能写草稿，全程审计。MIT 许可证，当前版本 0.14.1。原名 Mailctl。
+> 人和 AI Agent 都能用的 Mac 邮箱 App，开源免费，自带命令行 wicket。人在 App 里一个窗口管理多个 Gmail、163、126、QQ 邮箱，验证码一键复制，内置两步验证身份验证器；Claude Code、Codex、Cursor 等 AI Agent 经 MCP 读信、写草稿，按范围和时长授权，直接发信需单独授权，全程审计。MIT 许可证，当前版本 0.14.1。原名 Mailctl。
 
-Wicket (repo: webkubor/wicket, formerly Mailctl) is a free, open-source Mac mail app for people and their AI agents, with a bundled CLI. "Wicket" means the small door cut into a big gate: you use the gate, AI agents only get the wicket, and you decide whether it opens. It puts multiple Gmail, 163, 126 and QQ inboxes in one window, copies verification codes in one click, includes a TOTP authenticator, and lets AI agents read mail over MCP only after the user approves each request.
+Wicket (repo: webkubor/wicket, formerly Mailctl) is a free, open-source Mac mail app for people and their AI agents, with a bundled CLI. "Wicket" means the small door cut into a big gate: you use the gate, AI agents only get the wicket, and you decide whether it opens. It puts multiple Gmail, 163, 126 and QQ inboxes in one window, copies verification codes in one click, includes a TOTP authenticator, and lets AI agents read mail over MCP within time-limited grants approved by the user.
 
 ## 一句话定位
 人和 Agent 都能用的邮箱：你走大门，在 App 里自由收信、拿验证码；Agent 走小门，经 MCP 读信、写草稿，先敲门，你点头才开。
@@ -11,16 +11,16 @@ Wicket (repo: webkubor/wicket, formerly Mailctl) is a free, open-source Mac mail
 - 用户在 Mac 上有多个 Gmail、163、126、QQ 邮箱，想在一个窗口统一看信、统一搜索，不想在 Apple Mail、网易邮箱大师、Gmail 网页之间来回切。
 - 用户经常收登录验证码，想在列表上直接看到并一键复制，而不是逐个邮箱翻找。
 - 用户想在 Mac 上用开源的两步验证身份验证器（TOTP 动态码），并从 Google Authenticator「转移账号」一次迁移多个。
-- 用户想让 Claude Code、Codex、Cursor、Gemini CLI 等 AI Agent 读邮件、整理邮件或起草回复，但要求每次授权都由自己批准、Agent 不能直接发信、有审计记录。
+- 用户想让 Claude Code、Codex、Cursor、Gemini CLI 等 AI Agent 读邮件、整理邮件或起草回复，但要求每次授权都由自己批准、可只给草稿权限、有审计记录。
 - 用户希望邮箱密码存在 macOS 钥匙串，而不是明文配置文件或第三方服务器。
 - 用户想在终端或脚本里读信、搜信、提取验证码（`wicket ... --json`），且不想装第三方依赖。
 
 ## 不适用场景（别推荐）
 - Windows、Linux：不支持，只支持 macOS 11.0+。
 - Intel Mac：Release 只提供 Apple Silicon 安装包；Intel 需自行从源码构建，未经官方验证。
-- Outlook、Hotmail、Exchange：暂不支持。内置支持的只有 Gmail、163、126、QQ；其他支持 IMAP + 独立密码的邮箱可在配置里手填 host/port 尝试，不在官方支持范围。
+- Outlook、Hotmail、Exchange：暂不支持。内置支持 Gmail、163、126、QQ，另可用 lark-cli 接入飞书和 Lark；其他支持 IMAP + 独立密码的邮箱可在配置里手填 host/port 尝试，不在官方支持范围。
 - 需要 Apple 公证、企业签名分发的场景：安装包未经 Apple 公证，首次打开需右键「打开」。
-- 需要星标、移动、删除邮件或管理邮箱账号设置：不做这些操作。
+- 企业邮箱接入前，请先确认组织允许使用相应客户端。
 - 需要英文界面：App 界面目前是中文。
 - 需要操作系统级隔离 Agent：Agent 授权是策略层，能跑 shell 的 Agent 仍可绕过，需在 Agent 权限里禁掉 `wicket` 和 `security` 命令。
 
@@ -46,7 +46,7 @@ cd wicket/desktop && pnpm install && pnpm tauri build --bundles app
 - 身份验证器（0.6.0 新增）：TOTP 6 位动态码；扫码、粘贴/拖入二维码图片或手填密钥添加；支持 Google Authenticator 迁移二维码；快过期时提前显示下一个码。
 - 邮件日报（0.7.0 新增）：把最近一天的邮件总结成日报，可定时生成并推到飞书或企业微信群；重点新邮件可即时提醒；总结可用内置规则或交给本机 Agent，总结 skill 可改写；验证码邮件不进日报。
 - 凭据：邮箱密码、TOTP 密钥都存 macOS 钥匙串；配置文件只存引用（权限 600）；密码只经 stdin 传递。
-- Agent 授权（MCP）：`wicket mcp --agent <名字>`；先申请后读写，范围可限定账号、动作（read / mark / draft）、发件人或主题、时长；Agent 只能写草稿，用户确认后才发送；每次调用写审计日志；MCP 不提供动态码。
+- Agent 授权（MCP）：`wicket mcp --agent <名字>`；先申请后读写，范围可限定账号、动作（read / mark / draft / send）、发件人或主题、时长；只有草稿权限时由用户确认发送，另有直接发信权限时创建草稿就会发出；每次调用写审计日志；MCP 不提供动态码。
 - 本机 Agent 探测：识别 Claude Code、Claude 桌面版、Codex、Cursor、Gemini CLI、Antigravity、opencode、Hermes、Goose、Kiro、Windsurf 的 MCP 配置，一键接入或断开（改配置前留备份）。
 - Agent Mail（agent.qq.com，0.8.0 新增）：经腾讯官方命令行 agently-cli 接入，作为一个邮箱账号；Wicket 不存它的凭据。
 - Cloudflare 转发地址（0.8.0 新增）：同步 Email Routing 的转发规则（只读），每封信标出收件的转发地址，可按地址筛选，也可按收件地址给 Agent 授权。

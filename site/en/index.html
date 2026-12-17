@@ -75,7 +75,7 @@
     "One-click copy of email verification codes",
     "Built-in TOTP authenticator with Google Authenticator import",
     "Passwords and secrets stored in the macOS Keychain",
-    "AI agent access over MCP: request first, user approval, drafts only, audit log",
+    "AI agent access over MCP: request first, user approval, optional direct sending, audit log",
     "Detects installed AI agents (Claude Code, Codex, Cursor and more) and connects them in one click",
     "Bundled command-line tool wicket (Python standard library, zero dependencies)",
     "15 Morandi color palettes from the Bloom palette, light and dark",
@@ -102,7 +102,7 @@
       "name": "How can I let an AI agent like Claude Code read my email safely?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Connect the agent to Wicket's MCP server, wicket mcp --agent <name>. Before it touches anything, the agent has to submit a request, and Wicket shows an approval dialog where you decide which accounts, which actions (read / mark as read / write drafts), which senders or subjects, and for how long. Agents cannot send mail; they can only write drafts, which go out when you click Send in the app. Every call is written to an audit log. Wicket can also find the agents installed on your Mac and write their MCP config in one click. This is a policy layer: an agent that can run shell commands could still go around it, so block the wicket and security commands in the agent's permission settings and leave it only MCP."
+        "text": "Connect the agent to Wicket's MCP server, wicket mcp --agent <name>. Before it touches anything, the agent has to submit a request, and Wicket shows an approval dialog where you decide which accounts, which actions (read / mark as read / write drafts), which senders or subjects, and for how long. Drafts wait for review unless you grant direct send for the sending account. With that permission, creating a draft sends it immediately. Every call is written to an audit log. Wicket can also find the agents installed on your Mac and write their MCP config in one click. This is a policy layer: an agent that can run shell commands could still go around it, so block the wicket and security commands in the agent's permission settings and leave it only MCP."
       }
     },
     {
@@ -206,7 +206,7 @@
         <p class="sub" data-in="0.452" data-out="0.532">Agents use the little door. When Claude Code or Codex wants your mail, they knock first.</p>
         <p class="sub" data-in="0.537" data-out="0.601">You decide: which inbox, what scope, for how long. Nothing opens until you approve.</p>
         <p class="sub" data-in="0.605" data-out="0.652">Once inside, it can only read the mail you allowed.</p>
-        <p class="sub" data-in="0.656" data-out="0.698">Replies stay drafts, left at the door until you press Send.</p>
+        <p class="sub" data-in="0.656" data-out="0.698">With draft access alone, replies wait for you to press Send.</p>
       </li>
       <li class="ch" data-short="Safety" data-start="0.7" data-key="0.835">
         <h2 class="ch-name">Chapter 5 · Keychain, audit log, one-click redact</h2>
@@ -256,7 +256,7 @@
       <ul class="gate-points" data-reveal>
         <li><b>Only the slice it asked for</b>Scoped to accounts, and optionally to a sender, a subject or a recipient address. Limit it to mail sent to support@example.org and it sees nothing else.</li>
         <li><b>Access runs out</b>You set the duration and can shorten it. Expired or revoked access stops at once.</li>
-        <li><b>Drafts only, you press Send</b>Every message an agent writes waits in Agent Access until you click Send.</li>
+        <li><b>You control sending</b>Drafts wait for review. Grant direct send for an account and new drafts from it go out immediately.</li>
         <li><b>Everything is logged</b>Every read, mark and draft goes into an audit log.</li>
       </ul>
       <figure class="gate-shot" data-reveal style="--i:1">
@@ -395,7 +395,7 @@
               <button class="prompt-copy" type="button" data-copy-text="Search last month's Cloudflare invoices and list the amounts and dates.">Copy</button>
             </li>
           </ul>
-          <p class="agent-note">When it asks, Wicket opens an approval dialog on your Mac. Nothing is read until you approve, and replies stay as drafts until you click Send.</p>
+          <p class="agent-note">When it asks, Wicket opens an approval dialog on your Mac. Nothing is read until you approve, and replies wait for review unless you grant direct send.</p>
         </div>
 
         <div class="agent-links">
@@ -434,7 +434,7 @@ args = ["mcp", "--agent", "codex"]</code></pre></div>
       </details>
       <details>
         <summary>How can I let an AI agent like Claude Code read my email safely?</summary>
-        <p>Connect the agent to Wicket's MCP server, wicket mcp --agent &lt;name&gt;. Before it touches anything, the agent has to submit a request, and Wicket shows an approval dialog where you decide which accounts, which actions (read / mark as read / write drafts), which senders or subjects, and for how long. Agents cannot send mail; they can only write drafts, which go out when you click Send in the app. Every call is written to an audit log. Wicket can also find the agents installed on your Mac and write their MCP config in one click. This is a policy layer: an agent that can run shell commands could still go around it, so block the wicket and security commands in the agent's permission settings and leave it only MCP.</p>
+        <p>Connect the agent to Wicket's MCP server, wicket mcp --agent &lt;name&gt;. Before it touches anything, the agent has to submit a request, and Wicket shows an approval dialog where you decide which accounts, which actions (read / mark as read / write drafts), which senders or subjects, and for how long. Drafts wait for review unless you grant direct send for the sending account. With that permission, creating a draft sends it immediately. Every call is written to an audit log. Wicket can also find the agents installed on your Mac and write their MCP config in one click. This is a policy layer: an agent that can run shell commands could still go around it, so block the wicket and security commands in the agent's permission settings and leave it only MCP.</p>
       </details>
       <details>
         <summary>Is there a free 2FA authenticator for Mac that can import from Google Authenticator?</summary>
