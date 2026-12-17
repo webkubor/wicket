@@ -1,0 +1,1376 @@
+#!/usr/bin/env python3
+"""wicket-gate：Agent 读写邮件的授权层。
+
+用户侧：`wicket gate <子命令> --json`（桌面端调用），批准申请、撤销授权、发送草稿、看审计。
+Agent 侧：`wicket mcp --agent <名字>`，stdio MCP 服务；每次读写先查授权，发信只能写草稿。
+
+契约见 docs/agent-gate.md。这是策略层，不是系统隔离：能跑 shell 的 Agent 仍可直接调 wicket。
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import secrets
+import subprocess
+import sys
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+WICKET = HERE / "wicket"
+ACTIONS = ("read", "mark", "draft", "send")
+ACTION_LABEL = {"read": "读邮件", "mark": "标记已读", "draft": "写草稿", "send": "直接发信"}
+SENT_STATUS_LIMIT = 50
+MAX_HOURS = 24 * 30
+DEFAULT_HOURS = 24
+MAX_LIMIT = 50
+AUDIT_STATUS_LIMIT = 50
+WICKET_TIMEOUT = 120
+PROTOCOL_VERSION = "2025-06-18"
+
+
+class GateError(Exception):
+    pass
+
+
+class Denied(GateError):
+    """没有授权。Agent 收到的是可读的拒绝原因，不是崩溃。"""
+
+
+# ---------- 存储 ----------
+
+def gate_dir() -> Path:
+    path = Path(os.environ.get("WICKET_GATE_DIR") or Path.home() / ".config" / "wicket" / "gate")
+    path.mkdir(parents=True, exist_ok=True)
+    os.chmod(path, 0o700)
+    (path / "drafts").mkdir(exist_ok=True)
+    return path
+
+
+def now() -> datetime:
+    return datetime.now().astimezone()
+
+
+def iso(dt: datetime) -> str:
+    return dt.isoformat(timespec="seconds")
+
+
+def parse_iso(value: str) -> datetime:
+    return datetime.fromisoformat(value)
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_hex(3)}"
+
+
+@contextmanager
+def locked():
+    """一把进程间文件锁护住 requests/grants/drafts 的读改写。审计日志只追加，不进锁。"""
+    with open(gate_dir() / ".lock", "a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def _write_json(path: Path, data: Any) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+def _load(name: str) -> list[dict]:
+    path = gate_dir() / name
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise GateError(f"{path} 不是合法 JSON：{exc}") from exc
+    return data if isinstance(data, list) else []
+
+
+def _save(name: str, items: list[dict]) -> None:
+    _write_json(gate_dir() / name, items)
+
+
+def audit(agent: str, tool: str, account: str | None, target: str | None, decision: str,
+          grant_id: str | None = None, detail: str = "") -> None:
+    entry = {"ts": iso(now()), "agent": agent, "tool": tool, "account": account or "",
+             "target": target or "", "decision": decision, "grant_id": grant_id, "detail": detail}
+    fd = os.open(gate_dir() / "audit.jsonl", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def read_audit(limit: int = 200) -> list[dict]:
+    path = gate_dir() / "audit.jsonl"
+    if not path.exists():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines()[-limit:]:
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return list(reversed(rows))
+
+
+def desktop_running() -> bool:
+    try:
+        return subprocess.run(["pgrep", "-x", "wicket-desktop"], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=3, check=False).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def notify(message: str) -> None:
+    """macOS 通知，尽力而为。桌面端开着时由它发（带 Wicket 图标），这里只在它没开时兜底。"""
+    if os.environ.get("WICKET_GATE_NOTIFY", "1") == "0" or desktop_running():
+        return
+    try:
+        subprocess.run(["osascript", "-e", "on run argv", "-e",
+                        'display notification (item 1 of argv) with title "Wicket" sound name "Glass"',
+                        "-e", "end run", message],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+# ---------- 校验 ----------
+
+def norm_accounts(value: Any) -> list[str]:
+    if isinstance(value, str):
+        value = value.split(",")
+    accounts = sorted({str(v).strip().lower() for v in (value or []) if str(v).strip()})
+    if not accounts:
+        raise GateError("至少要指定一个账号（全部账号写 *）")
+    return ["*"] if "*" in accounts else accounts
+
+
+def norm_actions(value: Any) -> list[str]:
+    if isinstance(value, str):
+        value = value.split(",")
+    actions = sorted({str(v).strip().lower() for v in (value or []) if str(v).strip()})
+    bad = [a for a in actions if a not in ACTIONS]
+    if bad or not actions:
+        raise GateError(f"动作只能是 {', '.join(ACTIONS)}，收到：{', '.join(bad) or '空'}")
+    return actions
+
+
+def norm_hours(value: Any) -> int:
+    try:
+        hours = int(value if value not in (None, "") else DEFAULT_HOURS)
+    except (TypeError, ValueError) as exc:
+        raise GateError("时长必须是整数小时") from exc
+    if not 1 <= hours <= MAX_HOURS:
+        raise GateError(f"时长要在 1 到 {MAX_HOURS} 小时之间")
+    return hours
+
+
+def norm_filter(sender: Any = "", subject: Any = "", recipient: Any = "") -> dict:
+    return {"sender": str(sender or "").strip(), "subject": str(subject or "").strip(),
+            "recipient": str(recipient or "").strip().lower()}
+
+
+# ---------- 申请 / 授权 ----------
+
+def grant_status(grant: dict, at: datetime | None = None) -> str:
+    if grant.get("revoked"):
+        return "revoked"
+    if parse_iso(grant["expires"]) <= (at or now()):
+        return "expired"
+    return "active"
+
+
+def _with_status(grant: dict) -> dict:
+    return {**grant, "status": grant_status(grant)}
+
+
+def create_request(agent: str, accounts: Any, actions: Any, reason: str, hours: Any = None,
+                   sender: Any = "", subject: Any = "", recipient: Any = "") -> dict:
+    reason = str(reason or "").strip()
+    if not reason:
+        raise GateError("申请必须写理由（reason）")
+    request = {"id": new_id("r"), "agent": agent, "accounts": norm_accounts(accounts),
+               "actions": norm_actions(actions), "filter": norm_filter(sender, subject, recipient),
+               "hours": norm_hours(hours), "reason": reason[:500], "created": iso(now()),
+               "status": "pending", "decided": None, "grant_id": None}
+    with locked():
+        requests = _load("requests.json")
+        for old in requests:
+            same = all(old.get(k) == request[k] for k in ("agent", "accounts", "actions", "filter"))
+            if old["status"] == "pending" and same:
+                return old
+        requests.append(request)
+        _save("requests.json", requests)
+    who = "全部账号" if request["accounts"] == ["*"] else "、".join(request["accounts"])
+    what = "、".join(ACTION_LABEL[a] for a in request["actions"])
+    notify(f"{agent} 想要{what}：{who}。打开 Wicket 审批。")
+    return request
+
+
+def _make_grant(agent: str, accounts: list[str], actions: list[str], flt: dict, hours: int,
+                request_id: str | None) -> dict:
+    created = now()
+    return {"id": new_id("g"), "agent": agent, "accounts": accounts, "actions": actions,
+            "filter": flt, "created": iso(created), "expires": iso(created + timedelta(hours=hours)),
+            "revoked": None, "request_id": request_id}
+
+
+def approve(request_id: str, hours: Any = None) -> dict:
+    with locked():
+        requests = _load("requests.json")
+        req = next((r for r in requests if r["id"] == request_id), None)
+        if not req:
+            raise GateError(f"找不到申请 {request_id}")
+        if req["status"] != "pending":
+            raise GateError(f"申请 {request_id} 已经处理过（{req['status']}）")
+        grant = _make_grant(req["agent"], req["accounts"], req["actions"], req["filter"],
+                            norm_hours(hours if hours is not None else req["hours"]), req["id"])
+        grants = _load("grants.json")
+        grants.append(grant)
+        req.update(status="approved", decided=iso(now()), grant_id=grant["id"])
+        _save("grants.json", grants)
+        _save("requests.json", requests)
+    audit("user", "approve", ",".join(grant["accounts"]), request_id, "allow", grant["id"],
+          f"批准 {grant['agent']}：{','.join(grant['actions'])}，到 {grant['expires']}")
+    return _with_status(grant)
+
+
+def deny(request_id: str) -> None:
+    with locked():
+        requests = _load("requests.json")
+        req = next((r for r in requests if r["id"] == request_id), None)
+        if not req:
+            raise GateError(f"找不到申请 {request_id}")
+        if req["status"] != "pending":
+            raise GateError(f"申请 {request_id} 已经处理过（{req['status']}）")
+        req.update(status="denied", decided=iso(now()))
+        _save("requests.json", requests)
+    audit("user", "deny", ",".join(req["accounts"]), request_id, "deny", None, f"拒绝 {req['agent']}")
+
+
+def grant_direct(agent: str, accounts: Any, actions: Any, hours: Any = None,
+                 sender: Any = "", subject: Any = "", recipient: Any = "") -> dict:
+    agent = str(agent or "").strip()
+    if not agent:
+        raise GateError("必须指定 --agent")
+    grant = _make_grant(agent, norm_accounts(accounts), norm_actions(actions),
+                        norm_filter(sender, subject, recipient), norm_hours(hours), None)
+    with locked():
+        grants = _load("grants.json")
+        grants.append(grant)
+        _save("grants.json", grants)
+    audit("user", "grant", ",".join(grant["accounts"]), grant["id"], "allow", grant["id"],
+          f"直接授权 {agent}：{','.join(grant['actions'])}，到 {grant['expires']}")
+    return _with_status(grant)
+
+
+def revoke(grant_id: str) -> None:
+    with locked():
+        grants = _load("grants.json")
+        grant = next((g for g in grants if g["id"] == grant_id), None)
+        if not grant:
+            raise GateError(f"找不到授权 {grant_id}")
+        if not grant.get("revoked"):
+            grant["revoked"] = iso(now())
+            _save("grants.json", grants)
+    audit("user", "revoke", ",".join(grant["accounts"]), grant_id, "allow", grant_id, f"撤销 {grant['agent']}")
+
+
+def all_grants() -> list[dict]:
+    return [_with_status(g) for g in reversed(_load("grants.json"))]
+
+
+def active_grants(agent: str | None = None) -> list[dict]:
+    return [g for g in all_grants() if g["status"] == "active" and (agent is None or g["agent"] == agent)]
+
+
+def pending_requests(agent: str | None = None) -> list[dict]:
+    return [r for r in reversed(_load("requests.json"))
+            if r["status"] == "pending" and (agent is None or r["agent"] == agent)]
+
+
+def covers(grant: dict, account: str) -> bool:
+    return "*" in grant["accounts"] or account.lower() in grant["accounts"]
+
+
+def matches(grant: dict, sender: str, subject: str, to: str = "") -> bool:
+    """to：这封信的收件地址（逗号分隔）。授权限定了收件地址时，拿不到收件地址的信一律不放行。"""
+    flt = grant.get("filter") or {}
+    want_sender, want_subject = flt.get("sender", "").lower(), flt.get("subject", "").lower()
+    want_to = (flt.get("recipient") or "").lower()
+    return ((not want_sender or want_sender in (sender or "").lower())
+            and (not want_subject or want_subject in (subject or "").lower())
+            and (not want_to or want_to in (to or "").lower()))
+
+
+def has_filter(grant: dict) -> bool:
+    flt = grant.get("filter") or {}
+    return bool(flt.get("sender") or flt.get("subject") or flt.get("recipient"))
+
+
+def recipients_of(grants: list[dict]) -> list[str]:
+    """这些授权全都限定了收件地址时，返回这些地址；否则返回空（说明至少有一条不限收件地址）。"""
+    wanted = [(g.get("filter") or {}).get("recipient") or "" for g in grants]
+    return sorted(set(wanted)) if wanted and all(wanted) else []
+
+
+# ---------- 草稿 ----------
+
+def _draft_path(draft_id: str) -> Path:
+    if not draft_id.startswith("d_") or not draft_id[2:].isalnum():
+        raise GateError(f"草稿编号不合法：{draft_id}")
+    return gate_dir() / "drafts" / f"{draft_id}.json"
+
+
+def load_draft(draft_id: str) -> dict:
+    path = _draft_path(draft_id)
+    if not path.exists():
+        raise GateError(f"找不到草稿 {draft_id}")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def create_draft(agent: str, sender: str, to: str, cc: str, subject: str, body: str, quiet: bool = False) -> dict:
+    if not (sender and to and subject and body):
+        raise GateError("草稿要有 from、to、subject、body")
+    draft = {"id": new_id("d"), "agent": agent, "from": sender.strip(), "to": to.strip(),
+             "cc": (cc or "").strip(), "subject": subject, "body": body, "created": iso(now()),
+             "status": "pending", "decided": None, "error": None}
+    with locked():
+        _write_json(_draft_path(draft["id"]), draft)
+    if not quiet:
+        notify(f"{agent} 写好一封草稿等你确认：{subject[:40]}")
+    return draft
+
+
+def pending_drafts() -> list[dict]:
+    drafts = []
+    for path in (gate_dir() / "drafts").glob("d_*.json"):
+        try:
+            draft = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            continue
+        if draft.get("status") in ("pending", "failed", "sending"):
+            drafts.append(draft)
+    return sorted(drafts, key=lambda d: d["created"], reverse=True)
+
+
+def send_draft(draft_id: str, by: str = "user") -> dict:
+    with locked():
+        draft = load_draft(draft_id)
+        if draft["status"] not in ("pending", "failed"):
+            raise GateError(f"草稿 {draft_id} 已经处理过（{draft['status']}）")
+        draft["status"] = "sending"
+        _write_json(_draft_path(draft_id), draft)
+    args = ["send", "--json", "--yes", "--from", draft["from"], "--to", draft["to"],
+            "--subject", draft["subject"], "--body", draft["body"]]
+    if draft["cc"]:
+        args += ["--cc", draft["cc"]]
+    try:
+        run_wicket(args)
+    except GateError as exc:
+        with locked():
+            draft.update(status="failed", error=str(exc))
+            _write_json(_draft_path(draft_id), draft)
+        audit(by, "send_draft", draft["from"], draft_id, "error", None, str(exc)[:200])
+        raise
+    with locked():
+        draft.update(status="sent", decided=iso(now()), error=None, sent_by=by)
+        _write_json(_draft_path(draft_id), draft)
+    detail = f"直接发信给 {draft['to']}" if by != "user" else f"发送 {draft['agent']} 的草稿给 {draft['to']}"
+    audit(by, "send_draft", draft["from"], draft_id, "allow", None, detail)
+    return draft
+
+
+def sent_drafts(limit: int = SENT_STATUS_LIMIT) -> list[dict]:
+    """已发出的信，新的在前：哪天、哪个 Agent 写的、谁点的发送、发了什么。"""
+    rows = []
+    for path in (gate_dir() / "drafts").glob("d_*.json"):
+        try:
+            draft = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            continue
+        if draft.get("status") == "sent":
+            draft.setdefault("sent_by", "user")
+            rows.append(draft)
+    rows.sort(key=lambda d: d.get("decided") or d["created"], reverse=True)
+    return rows[:max(1, limit)]
+
+
+def reject_draft(draft_id: str) -> None:
+    with locked():
+        draft = load_draft(draft_id)
+        if draft["status"] not in ("pending", "failed"):
+            raise GateError(f"草稿 {draft_id} 已经处理过（{draft['status']}）")
+        draft.update(status="rejected", decided=iso(now()))
+        _write_json(_draft_path(draft_id), draft)
+    audit("user", "reject_draft", draft["from"], draft_id, "deny", None, f"不发 {draft['agent']} 的草稿")
+
+
+# ---------- 调 wicket ----------
+
+def run_wicket(args: list[str], stdin: str | None = None) -> Any:
+    env = {**os.environ, "WICKET_CHANNELS": "imap,agently"}
+    try:
+        proc = subprocess.run([sys.executable, str(WICKET), *args], capture_output=True, text=True,
+                              env=env, timeout=WICKET_TIMEOUT, check=False, input=stdin)
+    except subprocess.TimeoutExpired as exc:
+        raise GateError(f"wicket {args[0]} 超时（{WICKET_TIMEOUT} 秒）") from exc
+    if proc.returncode != 0:
+        lines = [ln for ln in proc.stderr.strip().splitlines() if ln.strip()]
+        msg = lines[-1] if lines else f"wicket {args[0]} 失败（exit {proc.returncode}）"
+        raise GateError(msg.removeprefix("错误: ").removeprefix("错误："))
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise GateError(f"wicket {args[0]} 输出不是 JSON") from exc
+
+
+# ---------- Agent 侧（MCP 工具） ----------
+
+def _deny_text(agent: str, action: str, account: str | None) -> str:
+    where = account or "任何账号"
+    return (f"未授权：{agent} 没有对 {where} 的「{ACTION_LABEL[action]}」授权。"
+            f"调用 request_access 申请，用户在 Wicket 批准后再试。")
+
+
+def _limit(value: Any) -> int:
+    try:
+        return max(1, min(MAX_LIMIT, int(value or 20)))
+    except (TypeError, ValueError):
+        return 20
+
+
+class AgentTools:
+    def __init__(self, agent: str):
+        self.agent = agent
+
+    # 授权范围 → 具体账号
+    def _grants_for(self, action: str) -> list[dict]:
+        return [g for g in active_grants(self.agent) if action in g["actions"]]
+
+    def _known_accounts(self) -> list[str]:
+        rows = run_wicket(["accounts", "--json"])
+        return [r["email"].lower() for r in rows if r.get("email")]
+
+    def _scope(self, tool: str, action: str, account: str | None) -> list[tuple[str, list[dict]]]:
+        grants = self._grants_for(action)
+        if account:
+            account = account.strip().lower()
+            matched = [g for g in grants if covers(g, account)]
+            if not matched:
+                audit(self.agent, tool, account, None, "deny", None, "没有授权")
+                raise Denied(_deny_text(self.agent, action, account))
+            return [(account, matched)]
+        if not grants:
+            audit(self.agent, tool, None, None, "deny", None, "没有授权")
+            raise Denied(_deny_text(self.agent, action, None))
+        if any("*" in g["accounts"] for g in grants):
+            accounts = self._known_accounts()
+        else:
+            accounts = sorted({a for g in grants for a in g["accounts"]})
+        return [(a, [g for g in grants if covers(g, a)]) for a in accounts]
+
+    def _rows(self, tool: str, action: str, account: str | None, build_args, alias_ok: bool = False) -> list[dict]:
+        out: list[dict] = []
+        for acc, grants in self._scope(tool, action, account):
+            try:
+                only = recipients_of(grants) if alias_ok else []
+                if only:  # 只授权了发给某些转发地址的信：直接按收件地址取，不然最近几封里多半一封都没有
+                    rows, seen = [], set()
+                    for addr in only:
+                        for r in run_wicket([*build_args(acc), "--alias", addr]):
+                            if r.get("uid") not in seen:
+                                seen.add(r.get("uid"))
+                                rows.append(r)
+                else:
+                    rows = run_wicket(build_args(acc))
+            except GateError as exc:
+                out.append({"account": acc, "error": str(exc)})
+                audit(self.agent, tool, acc, None, "error", grants[0]["id"], str(exc)[:200])
+                continue
+            kept = [r for r in rows if "error" in r
+                    or any(matches(g, r.get("sender", ""), r.get("subject", ""), r.get("to", "")) for g in grants)]
+            out.extend(kept)
+            audit(self.agent, tool, acc, None, "allow", grants[0]["id"],
+                  f"返回 {len(kept)} 封" + (f"（过滤掉 {len(rows) - len(kept)} 封）" if len(kept) < len(rows) else ""))
+        return out
+
+    # —— 工具 ——
+    def my_access(self) -> dict:
+        return {"agent": self.agent, "grants": active_grants(self.agent),
+                "pending_requests": pending_requests(self.agent)}
+
+    def request_access(self, accounts=None, actions=None, reason="", hours=None, sender="", subject="",
+                       recipient="") -> dict:
+        req = create_request(self.agent, accounts, actions, reason, hours, sender, subject, recipient)
+        audit(self.agent, "request_access", ",".join(req["accounts"]), req["id"], "pending", None,
+              f"申请 {','.join(req['actions'])}，{req['hours']} 小时")
+        return {"request": req, "next": "已提交，等用户在 Wicket 批准；之后用 my_access 查看。"}
+
+    def list_accounts(self) -> list[dict]:
+        grants = active_grants(self.agent)
+        if not grants:
+            audit(self.agent, "list_accounts", None, None, "deny", None, "没有授权")
+            raise Denied(f"未授权：{self.agent} 目前没有任何授权。调用 request_access 申请。")
+        rows = run_wicket(["accounts", "--json"])
+        kept = [r for r in rows if any(covers(g, r.get("email", "")) for g in grants)]
+        audit(self.agent, "list_accounts", None, None, "allow", grants[0]["id"], f"返回 {len(kept)} 个账号")
+        return kept
+
+    def list_messages(self, account=None, limit=20) -> list[dict]:
+        n = str(_limit(limit))
+        return self._rows("list_messages", "read", account,
+                          lambda acc: ["list", "--json", "--account", acc, "--limit", n], alias_ok=True)
+
+    def search(self, query="", scope="subject", account=None, limit=20) -> list[dict]:
+        if not str(query).strip():
+            raise GateError("search 需要 query")
+        if scope not in ("subject", "sender", "body"):
+            raise GateError("scope 只能是 subject / sender / body")
+        n = str(_limit(limit))
+        return self._rows("search", "read", account,
+                          lambda acc: ["search", "--json", "--query", str(query), "--scope", scope,
+                                       "--account", acc, "--limit", n], alias_ok=scope != "body")
+
+    def get_codes(self, account=None, limit=3) -> list[dict]:
+        n = str(_limit(limit))
+        return self._rows("get_codes", "read", account,
+                          lambda acc: ["codes", "--json", "--account", acc, "--limit", n])
+
+    def read_message(self, account="", uid="") -> dict:
+        if not account or not uid:
+            raise GateError("read_message 需要 account 和 uid")
+        (acc, grants), = self._scope("read_message", "read", account)
+        msg = run_wicket(["read", "--json", "--account", acc, "--uid", str(uid)])
+        allowed = [g for g in grants if matches(g, msg.get("sender", ""), msg.get("subject", ""), msg.get("to", ""))]
+        if not allowed:
+            audit(self.agent, "read_message", acc, str(uid), "deny", grants[0]["id"], "不在授权的发件人/主题范围内")
+            raise Denied("未授权：这封邮件不在你获批的发件人/主题范围内。")
+        audit(self.agent, "read_message", acc, str(uid), "allow", allowed[0]["id"])
+        return msg
+
+    def mark(self, account="", uid="", read=True) -> dict:
+        if not account or not uid:
+            raise GateError("mark 需要 account 和 uid")
+        (acc, grants), = self._scope("mark", "mark", account)
+        if all(has_filter(g) for g in grants):
+            msg = run_wicket(["read", "--json", "--account", acc, "--uid", str(uid)])
+            grants = [g for g in grants if matches(g, msg.get("sender", ""), msg.get("subject", ""), msg.get("to", ""))]
+            if not grants:
+                audit(self.agent, "mark", acc, str(uid), "deny", None, "不在授权的发件人/主题范围内")
+                raise Denied("未授权：这封邮件不在你获批的发件人/主题范围内。")
+        result = run_wicket(["mark", "--json", "--account", acc, "--uid", str(uid),
+                              "--read" if read else "--unread"])
+        audit(self.agent, "mark", acc, str(uid), "allow", grants[0]["id"], "已读" if read else "未读")
+        return result
+
+    def create_draft(self, **kw) -> dict:
+        sender = str(kw.get("from") or "")
+        if not sender:
+            raise GateError("create_draft 需要 from（发件账号）")
+        acc = sender.strip().lower()
+        senders = [g for g in self._grants_for("send") if covers(g, acc)]
+        if senders:
+            draft = create_draft(self.agent, sender, str(kw.get("to") or ""), str(kw.get("cc") or ""),
+                                 str(kw.get("subject") or ""), str(kw.get("body") or ""), quiet=True)
+            audit(self.agent, "create_draft", acc, draft["id"], "allow", senders[0]["id"], f"直接发信给 {draft['to']}")
+            try:
+                draft = send_draft(draft["id"], by=self.agent)
+            except GateError as exc:
+                notify(f"{self.agent} 代你发信失败，草稿留在 Wicket 等你处理：{draft['subject'][:40]}")
+                raise GateError(f"发送失败，草稿已留给用户处理（{draft['id']}）：{exc}") from exc
+            notify(f"{self.agent} 已代你发出：{draft['subject'][:40]}")
+            return {"draft": draft, "next": "你有「直接发信」授权，这封信已经发出；用户可在 Wicket「已发送」里看到。"}
+        (acc, grants), = self._scope("create_draft", "draft", sender)
+        draft = create_draft(self.agent, sender, str(kw.get("to") or ""), str(kw.get("cc") or ""),
+                             str(kw.get("subject") or ""), str(kw.get("body") or ""))
+        audit(self.agent, "create_draft", acc, draft["id"], "pending", grants[0]["id"], f"草稿给 {draft['to']}")
+        return {"draft": draft, "next": "草稿已存，等用户在 Wicket 确认后才会发出；用 draft_status 查看。"}
+
+    def digest_material(self, hours=24, account=None) -> dict:
+        try:
+            h = max(1, min(168, int(hours or 24)))
+        except (TypeError, ValueError):
+            h = 24
+        messages, errors = [], []
+        for acc, grants in self._scope("digest_material", "read", account):
+            try:
+                data = run_wicket(["digest", "material", "--json", "--hours", str(h), "--account", acc])
+            except GateError as exc:
+                errors.append({"account": acc, "error": str(exc)})
+                audit(self.agent, "digest_material", acc, None, "error", grants[0]["id"], str(exc)[:200])
+                continue
+            rows = data.get("messages", [])
+            kept = [m for m in rows if any(matches(g, m.get("sender", ""), m.get("subject", ""), m.get("to", "")) for g in grants)]
+            messages.extend(kept)
+            errors.extend(data.get("errors", []))
+            audit(self.agent, "digest_material", acc, None, "allow", grants[0]["id"], f"日报材料 {len(kept)} 封")
+        messages.sort(key=lambda m: m.get("date", ""), reverse=True)
+        return {"window_hours": h, "messages": messages, "errors": errors,
+                "next": "按 daily_digest prompt 的要求写日报，写完调用 submit_digest。"}
+
+    def submit_digest(self, markdown="", title="") -> dict:
+        if not str(markdown).strip():
+            raise GateError("submit_digest 需要 markdown")
+        if not self._grants_for("read"):
+            audit(self.agent, "submit_digest", None, None, "deny", None, "没有 read 授权")
+            raise Denied(_deny_text(self.agent, "read", None))
+        args = ["digest", "submit", "--json", "--agent", self.agent]
+        if str(title).strip():
+            args += ["--title", str(title).strip()]
+        result = run_wicket(args, stdin=str(markdown))
+        pushed = result.get("pushed", [])
+        audit(self.agent, "submit_digest", None, None, "allow", self._grants_for("read")[0]["id"],
+              f"交日报，推送 {sum(1 for p in pushed if p.get('ok'))}/{len(pushed)}")
+        return {"ok": True, "pushed": [{"name": p.get("name"), "ok": p.get("ok")} for p in pushed],
+                "push_skipped": result.get("push_skipped", "")}
+
+    def draft_status(self, id="") -> dict:
+        draft = load_draft(str(id))
+        if draft["agent"] != self.agent:
+            raise Denied("这不是你写的草稿。")
+        return {k: draft[k] for k in ("id", "status", "to", "subject", "created", "decided", "error")}
+
+
+def _schema(props: dict, required: list[str] | None = None) -> dict:
+    return {"type": "object", "properties": props, "required": required or [], "additionalProperties": False}
+
+
+_ACCOUNT = {"type": "string", "description": "邮箱地址；不填 = 所有已授权账号"}
+_LIMIT = {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT}
+TOOLS: dict[str, dict] = {
+    "my_access": {"description": "看自己当前的邮箱授权和待批申请。", "inputSchema": _schema({})},
+    "request_access": {
+        "description": "向用户申请邮箱权限。用户在 Wicket 桌面端批准前，读写工具都会返回未授权。",
+        "inputSchema": _schema({
+            "accounts": {"type": "array", "items": {"type": "string"}, "description": "邮箱地址列表，全部写 [\"*\"]"},
+            "actions": {"type": "array", "items": {"type": "string", "enum": list(ACTIONS)},
+                        "description": "read=读邮件，mark=标记已读，draft=写草稿（用户确认后才发），send=直接发信（create_draft 写完立即发出，不等用户确认）"},
+            "reason": {"type": "string", "description": "为什么需要，用户会看到"},
+            "hours": {"type": "integer", "minimum": 1, "maximum": MAX_HOURS, "description": "需要多久，默认 24"},
+            "sender": {"type": "string", "description": "只需要这个发件人的信（可选，包含匹配）"},
+            "recipient": {"type": "string", "description": "只需要发给这个收件地址的信，例如你的转发地址 you@example.com（可选）"},
+            "subject": {"type": "string", "description": "只需要主题含这个词的信（可选）"},
+        }, ["accounts", "actions", "reason"]),
+    },
+    "list_accounts": {"description": "列出你被授权的邮箱账号。", "inputSchema": _schema({})},
+    "list_messages": {"description": "列最近邮件（新的在前）。需要 read 授权。",
+                      "inputSchema": _schema({"account": _ACCOUNT, "limit": _LIMIT})},
+    "search": {"description": "搜索邮件。需要 read 授权。",
+               "inputSchema": _schema({"query": {"type": "string"},
+                                       "scope": {"type": "string", "enum": ["subject", "sender", "body"]},
+                                       "account": _ACCOUNT, "limit": _LIMIT}, ["query"])},
+    "read_message": {"description": "读一封邮件正文（不会标记已读）。需要 read 授权。",
+                     "inputSchema": _schema({"account": {"type": "string"}, "uid": {"type": "string"}},
+                                            ["account", "uid"])},
+    "get_codes": {"description": "找最近邮件里的验证码。需要 read 授权。",
+                  "inputSchema": _schema({"account": _ACCOUNT, "limit": _LIMIT})},
+    "mark": {"description": "标记已读或未读。需要 mark 授权。",
+             "inputSchema": _schema({"account": {"type": "string"}, "uid": {"type": "string"},
+                                     "read": {"type": "boolean"}}, ["account", "uid"])},
+    "create_draft": {"description": "写一封信。只有 draft 授权时存成草稿，用户在 Wicket 里确认后才发；有该发件账号的 send 授权时立即发出。"
+                                    "body 可以用 Markdown（标题、加粗、列表、链接、引用、表格、代码块）：发出时会排成正常的 HTML 邮件，"
+                                    "另附纯文本一份，收件人看不到 Markdown 符号。单个换行会保留成换行。",
+                     "inputSchema": _schema({"from": {"type": "string", "description": "发件邮箱"},
+                                             "to": {"type": "string"}, "cc": {"type": "string"},
+                                             "subject": {"type": "string"}, "body": {"type": "string"}},
+                                            ["from", "to", "subject", "body"])},
+    "digest_material": {"description": "拿写邮件日报用的材料（最近 N 小时各账号的邮件，验证码已隐去）。需要 read 授权。"
+                                       "写法见 prompt daily_digest。",
+                        "inputSchema": _schema({"hours": {"type": "integer", "minimum": 1, "maximum": 168},
+                                                "account": _ACCOUNT})},
+    "submit_digest": {"description": "交一份邮件日报（Markdown）。Wicket 按用户的推送设置决定是否推到飞书 / 企业微信。需要 read 授权。",
+                      "inputSchema": _schema({"markdown": {"type": "string"}, "title": {"type": "string"}},
+                                             ["markdown"])},
+    "draft_status": {"description": "查看自己写的草稿是否已被发送或拒绝。",
+                     "inputSchema": _schema({"id": {"type": "string"}}, ["id"])},
+}
+
+
+def call_tool(tools: AgentTools, name: str, arguments: dict) -> tuple[Any, bool]:
+    if name not in TOOLS:
+        return f"没有这个工具：{name}", True
+    allowed = set(TOOLS[name]["inputSchema"]["properties"])
+    extra = set(arguments) - allowed
+    if extra:
+        return f"{name} 不认识这些参数：{', '.join(sorted(extra))}", True
+    try:
+        return getattr(tools, name)(**arguments), False
+    except Denied as exc:
+        return str(exc), True
+    except GateError as exc:
+        audit(tools.agent, name, arguments.get("account") or arguments.get("from"), None, "error", None, str(exc)[:200])
+        return f"失败：{exc}", True
+
+
+PROMPT_SPEC = {"name": "daily_digest", "title": "邮件日报",
+               "description": "按用户设定的总结 skill，把最近的邮件写成日报并交给 Wicket 推送"}
+
+
+def digest_prompt() -> dict:
+    try:
+        skill = run_wicket(["digest", "skill", "--json"]).get("markdown", "")
+    except GateError as exc:
+        skill = f"（读不到总结 skill：{exc}）用 digest_material 拿材料，写一份中文邮件日报，用 submit_digest 交。"
+    return {"description": PROMPT_SPEC["description"],
+            "messages": [{"role": "user", "content": {"type": "text", "text": skill}}]}
+
+
+def serve_mcp(agent: str, stdin=sys.stdin, stdout=sys.stdout) -> int:
+    tools = AgentTools(agent)
+
+    def reply(msg_id, result=None, error=None):
+        msg = {"jsonrpc": "2.0", "id": msg_id}
+        msg["error" if error else "result"] = error or result
+        stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
+        stdout.flush()
+
+    for line in stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except json.JSONDecodeError:
+            reply(None, error={"code": -32700, "message": "Parse error"})
+            continue
+        method, msg_id, params = req.get("method"), req.get("id"), req.get("params") or {}
+        if msg_id is None:  # 通知，不回
+            continue
+        if method == "initialize":
+            reply(msg_id, {"protocolVersion": params.get("protocolVersion") or PROTOCOL_VERSION,
+                           "capabilities": {"tools": {}, "prompts": {}},
+                           "serverInfo": {"name": "wicket", "version": "0.8.1"},
+                           "instructions": "邮箱读写需要用户授权：先 my_access 看权限，没有就 request_access。"
+                                           "发信只能 create_draft，用户确认后才发出。"
+                                           "写邮件日报：按 prompt daily_digest，用 digest_material 拿材料、submit_digest 交。"})
+        elif method == "ping":
+            reply(msg_id, {})
+        elif method == "tools/list":
+            reply(msg_id, {"tools": [{"name": n, **spec} for n, spec in TOOLS.items()]})
+        elif method == "prompts/list":
+            reply(msg_id, {"prompts": [PROMPT_SPEC]})
+        elif method == "prompts/get":
+            if params.get("name") != PROMPT_SPEC["name"]:
+                reply(msg_id, error={"code": -32602, "message": f"没有这个 prompt：{params.get('name')}"})
+            else:
+                reply(msg_id, digest_prompt())
+        elif method == "tools/call":
+            value, is_error = call_tool(tools, str(params.get("name")), params.get("arguments") or {})
+            text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
+            reply(msg_id, {"content": [{"type": "text", "text": text}], "isError": is_error})
+        else:
+            reply(msg_id, error={"code": -32601, "message": f"Method not found: {method}"})
+    return 0
+
+
+# ---------- 本机 Agent：探测与接入 ----------
+#
+# 每个 Agent 把 MCP 服务写在自己的配置文件里。这里只认指向 wicket 的那一条（`wicket mcp --agent X`），
+# 读出它用的 Agent 名字，再和授权、待批申请、审计合起来，告诉用户「谁装了、谁接了、谁被授权了」。
+# 接入 / 断开只改那一条，改之前在同目录留一份 .bak-wicket 备份。
+
+SERVER_NAME = "mail"
+LEGACY_COMMAND = "mailctl"  # 改名前的命令名：只用来认出旧条目并迁移成 wicket
+COMMAND_NAMES = ("wicket", LEGACY_COMMAND)
+BIN_DIRS = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "~/.local/share/mise/shims",
+            "~/.npm-global/bin", "~/.bun/bin", "~/.cargo/bin")
+
+# fmt: json-mcpServers / json-opencode / json-zcode / toml-codex / yaml-hermes / yaml-goose
+AGENT_DEFS = [
+    {"id": "zcode", "label": "ZCode", "fmt": "json-zcode", "config": "~/.zcode/cli/config.json",
+     "bins": [], "apps": ["/Applications/ZCode.app"]},
+    {"id": "claude-code", "label": "Claude Code", "fmt": "json-mcpServers", "config": "~/.claude.json",
+     "skills_dir": "~/.claude/skills", "bins": ["claude"], "apps": []},
+    {"id": "claude-desktop", "label": "Claude 桌面版", "fmt": "json-mcpServers",
+     "config": "~/Library/Application Support/Claude/claude_desktop_config.json", "bins": [],
+     "apps": ["/Applications/Claude.app"]},
+    {"id": "codex", "label": "Codex", "fmt": "toml-codex", "config": "~/.codex/config.toml",
+     "skills_dir": "~/.codex/skills", "bins": ["codex"], "apps": ["/Applications/Codex.app"]},
+    {"id": "dsh", "label": "DeepSeek (dsh)", "fmt": "toml-codex", "config": "~/.deepseek/config.toml",
+     "skills_dir": "~/.dsh/skills", "bins": ["dsh"], "apps": []},
+    {"id": "cursor", "label": "Cursor", "fmt": "json-mcpServers", "config": "~/.cursor/mcp.json",
+     "skills_dir": "~/.cursor/skills", "bins": ["cursor"], "apps": ["/Applications/Cursor.app"]},
+    {"id": "gemini", "label": "Gemini CLI", "fmt": "json-mcpServers", "config": "~/.gemini/settings.json",
+     "skills_dir": "~/.gemini/config/skills", "bins": ["gemini"], "apps": []},
+    {"id": "antigravity", "label": "Antigravity", "fmt": "json-mcpServers",
+     "config": "~/.gemini/antigravity/mcp_config.json", "skills_dir": "~/.gemini/antigravity-cli/skills",
+     "bins": [], "apps": ["/Applications/Antigravity.app"]},
+    {"id": "opencode", "label": "OpenCode", "fmt": "json-opencode", "config": "~/.config/opencode/opencode.json",
+     "skills_dir": "~/.config/opencode/skills", "bins": ["opencode"], "apps": []},
+    {"id": "hermes", "label": "Hermes", "fmt": "yaml-hermes", "config": "~/.hermes/config.yaml",
+     "skills_dir": "~/.hermes/skills", "bins": ["hermes"], "apps": []},
+    {"id": "goose", "label": "Goose", "fmt": "yaml-goose", "config": "~/.config/goose/config.yaml",
+     "skills_dir": "~/.config/goose/skills", "bins": ["goose"], "apps": ["/Applications/Goose.app"]},
+    {"id": "kiro", "label": "Kiro", "fmt": "json-mcpServers", "config": "~/.kiro/settings/mcp.json",
+     "bins": ["kiro"], "apps": ["/Applications/Kiro.app"]},
+    {"id": "windsurf", "label": "Windsurf", "fmt": "json-mcpServers",
+     "config": "~/.codeium/windsurf/mcp_config.json", "bins": ["windsurf"], "apps": ["/Applications/Windsurf.app"]},
+]
+AGENT_BY_ID = {d["id"]: d for d in AGENT_DEFS}
+SUPPORTED_AGENT_FMTS = {"json-mcpServers", "json-opencode", "json-zcode", "toml-codex", "yaml-hermes", "yaml-goose"}
+
+
+def _agent_defs() -> list[dict]:
+    """合并内置 Agent 与 ~/.config/wicket/agents.d/*.json 中的可扩展声明。"""
+    merged = {d["id"]: dict(d) for d in AGENT_DEFS}
+    order = [d["id"] for d in AGENT_DEFS]
+    dropin = _home_path("~/.config/wicket/agents.d")
+    if dropin.is_dir():
+        for file in sorted(dropin.glob("*.json")):
+            try:
+                spec = json.loads(file.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(spec, dict):
+                continue
+            aid = str(spec.get("id") or file.stem).strip()
+            fmt = str(spec.get("fmt") or "").strip()
+            cfg = str(spec.get("config") or "").strip()
+            if not aid or fmt not in SUPPORTED_AGENT_FMTS or not cfg:
+                continue
+            entry = {
+                "id": aid,
+                "label": str(spec.get("label") or aid),
+                "fmt": fmt,
+                "config": cfg,
+                "bins": list(spec.get("bins") or []),
+                "apps": list(spec.get("apps") or []),
+            }
+            if spec.get("icon"):
+                entry["icon"] = str(spec["icon"])
+            if spec.get("skills_dir"):
+                entry["skills_dir"] = str(spec["skills_dir"])
+            if aid not in merged:
+                order.append(aid)
+            merged[aid] = entry
+    return [merged[k] for k in order]
+
+
+def _agent_by_id() -> dict[str, dict]:
+    return {d["id"]: d for d in _agent_defs()}
+
+
+def _home_path(p: str) -> Path:
+    home = os.environ.get("WICKET_AGENT_HOME")  # 测试用：把 ~ 换成临时目录
+    if home and p.startswith("~"):
+        return Path(home) / p[2:]
+    if home and p.startswith("/Applications"):
+        return Path(home) / p.lstrip("/")
+    return Path(p).expanduser()
+
+
+def _installed(d: dict) -> bool:
+    if any(_home_path(a).exists() for a in d["apps"]):
+        return True
+    for b in d["bins"]:
+        for base in BIN_DIRS:
+            if (_home_path(base) / b).exists():
+                return True
+    return _home_path(d["config"]).exists()
+
+
+def wicket_command() -> str:
+    """写进 Agent 配置的命令：优先装好的 ~/.local/bin/wicket，不在就用当前脚本旁边的。"""
+    installed = _home_path("~/.local/bin/wicket")
+    return str(installed if installed.exists() else WICKET)
+
+
+def _agent_from_args(command: Any, args: Any) -> str | None:
+    parts = ([command] if isinstance(command, str) else list(command or [])) + list(args or [])
+    parts = [str(p) for p in parts]
+    if not any(Path(p).name.startswith(COMMAND_NAMES) for p in parts) or "mcp" not in parts:
+        return None
+    if "--agent" in parts:
+        i = parts.index("--agent")
+        if i + 1 < len(parts):
+            return parts[i + 1]
+    for p in parts:
+        if p.startswith("--agent="):
+            return p.split("=", 1)[1]
+    return ""
+
+
+def _parse_error(path: Path, exc: Exception) -> str:
+    """配置文件坏了时说清哪一行、坏在哪，别只甩一个异常类名。"""
+    import re
+    if isinstance(exc, OSError):
+        return f"读不了 {path}：{exc.strerror or type(exc).__name__}"
+    text = str(exc)
+    line = getattr(exc, "lineno", None)
+    if line is None:
+        m = re.search(r"line (\d+)", text)
+        line = int(m.group(1)) if m else None
+    reason = "有重复的设置项" if ("overwrite" in text or "duplicate" in text) else "格式不对"
+    where = f"第 {line} 行" if line else "文件里"
+    return f"读不了 {path}：{where}{reason}。文件本身坏了，这个 Agent 自己也会启动失败；改好后点刷新"
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        raise GateError(_parse_error(path, exc)) from None
+    if not isinstance(data, dict):
+        raise GateError(f"{path} 不是 JSON 对象")
+    return data
+
+
+def _yaml_section(lines: list[str], top: str) -> tuple[int, int] | None:
+    """顶层 `top:` 段的行范围 [start, end)，start 是 `top:` 那行。"""
+    for i, line in enumerate(lines):
+        if line.rstrip() == f"{top}:":
+            end = i + 1
+            while end < len(lines) and (not lines[end].strip() or lines[end][0] in " \t#"):
+                end += 1
+            return i, end
+    return None
+
+
+def _yaml_children(lines: list[str], start: int, end: int) -> list[tuple[str, int, int]]:
+    """段内二级条目：(名字, 起始行, 结束行)。只认两格缩进。"""
+    out, cur = [], None
+    for i in range(start + 1, end):
+        line = lines[i]
+        if line.startswith("  ") and not line.startswith("   ") and line.strip().endswith(":") \
+                and not line.strip().startswith("#"):
+            if cur:
+                out.append((cur[0], cur[1], i))
+            cur = (line.strip()[:-1].strip("'\""), i)
+    if cur:
+        out.append((cur[0], cur[1], end))
+    return out
+
+
+def _yaml_top(fmt: str) -> str:
+    return "mcp_servers" if fmt == "yaml-hermes" else "extensions"
+
+
+def _detect_entries(d: dict) -> list[tuple[str, str]]:
+    """配置里所有指向 wicket mcp 的条目：[(条目名, Agent 名字)]。"""
+    path = _home_path(d["config"])
+    fmt = d["fmt"]
+    found: list[tuple[str, str]] = []
+    if not path.exists():
+        return found
+    if fmt in ("json-mcpServers", "json-zcode"):
+        data = _read_json(path)
+        if fmt == "json-zcode":  # ZCode： servers 在 mcp.servers 下
+            root = data.get("mcp") if isinstance(data.get("mcp"), dict) else {}
+            blocks = [root.get("servers") or {}]
+        else:
+            blocks = [data.get("mcpServers") or {}]
+            if d["id"] == "claude-code":  # Claude Code 也有按项目配置的
+                blocks += [(p or {}).get("mcpServers") or {} for p in (data.get("projects") or {}).values()
+                           if isinstance(p, dict)]
+        for block in blocks:
+            for name, srv in (block.items() if isinstance(block, dict) else []):
+                if isinstance(srv, dict):
+                    agent = _agent_from_args(srv.get("command"), srv.get("args"))
+                    if agent is not None and (name, agent) not in found:
+                        found.append((name, agent))
+    elif fmt == "json-opencode":
+        for name, srv in ((_read_json(path).get("mcp") or {}).items()):
+            if isinstance(srv, dict):
+                agent = _agent_from_args(srv.get("command"), None)
+                if agent is not None:
+                    found.append((name, agent))
+    elif fmt == "toml-codex":
+        import tomllib
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise GateError(_parse_error(path, exc)) from None
+        for name, srv in (data.get("mcp_servers") or {}).items():
+            if isinstance(srv, dict):
+                agent = _agent_from_args(srv.get("command"), srv.get("args"))
+                if agent is not None:
+                    found.append((name, agent))
+    else:
+        lines = path.read_text(encoding="utf-8").splitlines()
+        sec = _yaml_section(lines, _yaml_top(fmt))
+        if sec:
+            for name, s, e in _yaml_children(lines, *sec):
+                block = "\n".join(lines[s:e])
+                if any(n in block for n in COMMAND_NAMES) and "mcp" in block:
+                    import re
+                    m = re.search(r"--agent[\"'\s,]+([A-Za-z0-9_.-]+)", block)
+                    found.append((name, m.group(1) if m else ""))
+    return found
+
+
+def _backup(path: Path) -> None:
+    if path.exists():
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        bak = path.with_name(f"{path.name}.bak-wicket-{stamp}")
+        bak.write_bytes(path.read_bytes())
+        os.chmod(bak, 0o600)
+
+
+def _write_text_keep_mode(path: Path, text: str) -> None:
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".wicket-tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+SKILL_MARKER = ".wicket-gate-managed"
+
+
+def _bundled_skill_source() -> Path | None:
+    """找到随 App 或源码附带的公开 wicket Skill 文档。"""
+    here = Path(__file__).resolve().parent
+    for cand in (here / "wicket-skill.md", here.parent / "site" / "skill.md"):
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _install_agent_skill(d: dict) -> str:
+    """接入 Agent 时同步安装 wicket/SKILL.md；已有源码软链时不覆盖。"""
+    skills_dir = d.get("skills_dir")
+    if not skills_dir:
+        return ""
+    src = _bundled_skill_source()
+    if not src:
+        return ""
+    target = _home_path(skills_dir) / "wicket"
+    if target.is_symlink():
+        return "symlink"
+    target.mkdir(parents=True, exist_ok=True)
+    _write_text_keep_mode(target / "SKILL.md", src.read_text(encoding="utf-8"))
+    _write_text_keep_mode(target / SKILL_MARKER, "managed-by=wicket-gate\n")
+    return "installed"
+
+
+def _remove_agent_skill(d: dict) -> bool:
+    """断开 Agent 时只清理本模块写入的 wicket/SKILL.md，不动软链或用户自定义 skill。"""
+    skills_dir = d.get("skills_dir")
+    if not skills_dir:
+        return False
+    target = _home_path(skills_dir) / "wicket"
+    if target.is_symlink() or not (target / SKILL_MARKER).is_file():
+        return False
+    for child in (target / "SKILL.md", target / SKILL_MARKER):
+        if child.exists() or child.is_symlink():
+            child.unlink()
+    try:
+        target.rmdir()
+    except OSError:
+        pass
+    return True
+
+
+def connect_agent(agent_id: str, agent_name: str | None = None) -> dict:
+    d = _agent_by_id().get(agent_id)
+    if not d:
+        raise GateError(f"不认识的 Agent：{agent_id}")
+    agent_name = agent_name or agent_id
+    if any(a == agent_name for _, a in _detect_entries(d)):
+        _install_agent_skill(d)
+        return agent_info(d)
+    path = _home_path(d["config"])
+    cmd = wicket_command()
+    args = ["mcp", "--agent", agent_name]
+    fmt = d["fmt"]
+    _backup(path)
+    if fmt in ("json-mcpServers", "json-opencode", "json-zcode"):
+        data = _read_json(path)
+        if fmt == "json-zcode":
+            root = data.get("mcp") if isinstance(data.get("mcp"), dict) else {}
+            root.setdefault("servers", {})[SERVER_NAME] = {"command": cmd, "args": args}
+        elif fmt == "json-mcpServers":
+            entry = {"command": cmd, "args": args}
+            if agent_id == "claude-code":
+                entry = {"type": "stdio", **entry}
+            data.setdefault("mcpServers", {})[SERVER_NAME] = entry
+        else:
+            data.setdefault("mcp", {})[SERVER_NAME] = {"type": "local", "command": [cmd, *args], "enabled": True}
+        _write_text_keep_mode(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    elif fmt == "toml-codex":
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+        if f"[mcp_servers.{SERVER_NAME}]" in text:
+            raise GateError(f"{path} 里已有别的 [mcp_servers.{SERVER_NAME}]，先手动改名再接入")
+        block = (f"\n[mcp_servers.{SERVER_NAME}]\ncommand = {json.dumps(cmd)}\n"
+                 f"args = {json.dumps(args)}\n")
+        _write_text_keep_mode(path, text.rstrip("\n") + "\n" + block)
+    else:
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+        lines = text.splitlines()
+        top = _yaml_top(fmt)
+        sec = _yaml_section(lines, top)
+        if sec and any(n == SERVER_NAME for n, _, _ in _yaml_children(lines, *sec)):
+            raise GateError(f"{path} 里已有别的 {SERVER_NAME} 条目，先手动改名再接入")
+        if fmt == "yaml-hermes":
+            block = [f"  {SERVER_NAME}:", f"    command: {json.dumps(cmd)}", f"    args: {json.dumps(args)}"]
+        else:
+            block = [f"  {SERVER_NAME}:", "    enabled: true", "    type: stdio", f"    name: {SERVER_NAME}",
+                     f"    cmd: {json.dumps(cmd)}", f"    args: {json.dumps(args)}", "    timeout: 300"]
+        if sec:
+            lines[sec[0] + 1:sec[0] + 1] = block
+        else:
+            lines += [f"{top}:", *block]
+        _write_text_keep_mode(path, "\n".join(lines) + "\n")
+    _install_agent_skill(d)
+    audit("user", "agent.connect", None, agent_id, "allow", detail=str(path))
+    return agent_info(d)
+
+
+def disconnect_agent(agent_id: str) -> dict:
+    d = _agent_by_id().get(agent_id)
+    if not d:
+        raise GateError(f"不认识的 Agent：{agent_id}")
+    names = [n for n, _ in _detect_entries(d)]
+    if not names:
+        return agent_info(d)
+    path = _home_path(d["config"])
+    fmt = d["fmt"]
+    _backup(path)
+    if fmt in ("json-mcpServers", "json-zcode"):
+        data = _read_json(path)
+        if fmt == "json-zcode":
+            root = data.get("mcp") if isinstance(data.get("mcp"), dict) else {}
+            blocks = [root.get("servers") or {}]
+        else:
+            blocks = [data.get("mcpServers") or {}]
+            if agent_id == "claude-code":
+                blocks += [(p or {}).get("mcpServers") or {} for p in (data.get("projects") or {}).values()
+                           if isinstance(p, dict)]
+        for block in blocks:
+            for n in list(block):
+                srv = block[n]
+                if isinstance(srv, dict) and _agent_from_args(srv.get("command"), srv.get("args")) is not None:
+                    del block[n]
+        _write_text_keep_mode(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    elif fmt == "json-opencode":
+        data = _read_json(path)
+        for n in names:
+            (data.get("mcp") or {}).pop(n, None)
+        _write_text_keep_mode(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    elif fmt == "toml-codex":
+        lines = path.read_text(encoding="utf-8").splitlines()
+        out, skip = [], False
+        heads = {f"[mcp_servers.{n}]" for n in names} | {f'[mcp_servers."{n}"]' for n in names}
+        subs = tuple(h[:-1] + "." for h in heads)
+        for line in lines:
+            s = line.strip()
+            if s.startswith("["):
+                skip = s in heads or s.startswith(subs)
+            if not skip:
+                out.append(line)
+        while out and not out[-1].strip():
+            out.pop()
+        _write_text_keep_mode(path, "\n".join(out) + "\n")
+    else:
+        lines = path.read_text(encoding="utf-8").splitlines()
+        sec = _yaml_section(lines, _yaml_top(fmt))
+        for n, s, e in reversed(_yaml_children(lines, *sec) if sec else []):
+            if n in names:
+                del lines[s:e]
+        _write_text_keep_mode(path, "\n".join(lines) + "\n")
+    _remove_agent_skill(d)
+    audit("user", "agent.disconnect", None, agent_id, "allow", detail=str(path))
+    return agent_info(d)
+
+
+def _usage_by_agent() -> dict[str, str]:
+    last: dict[str, str] = {}
+    for row in read_audit(2000):  # 新的在前
+        a = row.get("agent")
+        if a and a != "user" and a not in last:
+            last[a] = row.get("ts", "")
+    return last
+
+
+def agent_info(d: dict, grants: list[dict] | None = None, pending: list[dict] | None = None,
+               usage: dict[str, str] | None = None) -> dict:
+    grants = active_grants() if grants is None else grants
+    pending = pending_requests() if pending is None else pending
+    usage = _usage_by_agent() if usage is None else usage
+    try:
+        entries = _detect_entries(d)
+        error = ""
+    except GateError as exc:
+        entries, error = [], str(exc)
+    names = sorted({a for _, a in entries if a} | {d["id"]})
+    mine_grants = [g for g in grants if g.get("agent") in names]
+    mine_pending = [r for r in pending if r.get("agent") in names]
+    connected = bool(entries)
+    installed = _installed(d)
+    if mine_pending:
+        status = "pending"
+    elif mine_grants:
+        status = "authorized"
+    elif connected:
+        status = "connected"
+    elif installed:
+        status = "not_connected"
+    else:
+        status = "not_installed"
+    return {"id": d["id"], "label": d["label"], "installed": installed, "connected": connected,
+            "agent_names": [a for _, a in entries if a] or ([d["id"]] if connected else []),
+            "config_path": str(_home_path(d["config"])), "status": status,
+            "grants": [_with_status(g) for g in mine_grants], "pending": mine_pending,
+            "last_used": max((usage.get(n, "") for n in names), default="") or None,
+            "error": error or None}
+
+
+def _legacy_entries(d: dict) -> list[str]:
+    """配置里还指向旧命令 mailctl 的条目，返回它们用的 Agent 名字。"""
+    path = _home_path(d["config"])
+    if not path.exists() or LEGACY_COMMAND not in path.read_text(encoding="utf-8", errors="replace"):
+        return []
+    return [a for _, a in _detect_entries(d)]
+
+
+def relink_legacy() -> list[dict]:
+    """把各 Agent 配置里的 `mailctl mcp --agent X` 换成 `wicket mcp --agent X`，Agent 名字不变。"""
+    changed = []
+    for d in _agent_defs():
+        try:
+            names = _legacy_entries(d)
+        except GateError:
+            continue
+        if not names:
+            continue
+        disconnect_agent(d["id"])
+        for name in dict.fromkeys(n or d["id"] for n in names):
+            connect_agent(d["id"], name)
+        changed.append({"id": d["id"], "agent_names": list(dict.fromkeys(names))})
+    return changed
+
+
+def list_agents() -> dict:
+    defs = _agent_defs()
+    grants, pending, usage = active_grants(), pending_requests(), _usage_by_agent()
+    agents = [agent_info(d, grants, pending, usage) for d in defs]
+    known = {n for a in agents for n in a["agent_names"]} | {d["id"] for d in defs}
+    other_names = sorted(({g.get("agent") for g in grants} | {r.get("agent") for r in pending}
+                          | set(usage)) - known - {None, "", "user"})
+    others = []
+    for n in other_names:
+        g = [x for x in grants if x.get("agent") == n]
+        p = [x for x in pending if x.get("agent") == n]
+        others.append({"id": n, "label": n, "installed": None, "connected": None, "agent_names": [n],
+                       "config_path": None, "status": "pending" if p else "authorized" if g else "connected",
+                       "grants": [_with_status(x) for x in g], "pending": p, "last_used": usage.get(n),
+                       "error": None})
+    return {"agents": agents, "others": others}
+
+
+# ---------- 用户侧 CLI ----------
+
+def _print(data: Any) -> int:
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_gate(args: argparse.Namespace) -> int:
+    sub = args.gate_command
+    if sub == "status":
+        return _print({"requests": pending_requests(), "grants": active_grants(),
+                       "drafts": pending_drafts(), "sent": sent_drafts(), "audit": read_audit(AUDIT_STATUS_LIMIT)})
+    if sub == "approve":
+        return _print({"ok": True, "grant": approve(args.id, args.hours)})
+    if sub == "deny":
+        deny(args.id)
+        return _print({"ok": True})
+    if sub == "grant":
+        return _print({"ok": True, "grant": grant_direct(args.agent, args.accounts, args.actions,
+                                                          args.hours, args.sender, args.subject, args.recipient)})
+    if sub == "revoke":
+        revoke(args.id)
+        return _print({"ok": True})
+    if sub == "grants":
+        return _print(all_grants())
+    if sub == "send-draft":
+        return _print({"ok": True, "draft": send_draft(args.id)})
+    if sub == "reject-draft":
+        reject_draft(args.id)
+        return _print({"ok": True})
+    if sub == "audit":
+        return _print(read_audit(args.limit))
+    if sub == "sent":
+        return _print(sent_drafts(args.limit))
+    if sub == "relink-legacy":
+        return _print({"ok": True, "changed": relink_legacy()})
+    if sub == "agents":
+        return _print(list_agents())
+    if sub == "connect":
+        return _print({"ok": True, "agent": connect_agent(args.agent)})
+    if sub == "disconnect":
+        return _print({"ok": True, "agent": disconnect_agent(args.agent)})
+    raise GateError(f"未知子命令 {sub}")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="wicket", description="Agent 授权层")
+    top = parser.add_subparsers(dest="command", required=True)
+
+    mcp = top.add_parser("mcp", help="给 Agent 用的 stdio MCP 服务")
+    mcp.add_argument("--agent", required=True, help="Agent 名字，授权按它绑定")
+
+    gate = top.add_parser("gate", help="审批授权、发送草稿、看审计")
+    sub = gate.add_subparsers(dest="gate_command", required=True)
+    for name in ("connect", "disconnect"):
+        p = sub.add_parser(name)
+        p.add_argument("--agent", required=True)
+        p.add_argument("--json", action="store_true")
+    for name in ("status", "grants", "agents", "relink-legacy"):
+        sub.add_parser(name).add_argument("--json", action="store_true")
+    for name in ("approve", "deny", "revoke", "send-draft", "reject-draft"):
+        p = sub.add_parser(name)
+        p.add_argument("id")
+        p.add_argument("--json", action="store_true")
+        if name == "approve":
+            p.add_argument("--hours", type=int)
+    p = sub.add_parser("grant")
+    p.add_argument("--agent", required=True)
+    p.add_argument("--accounts", required=True)
+    p.add_argument("--actions", required=True)
+    p.add_argument("--hours", type=int)
+    p.add_argument("--sender", default="")
+    p.add_argument("--subject", default="")
+    p.add_argument("--recipient", default="", help="只限发给这个收件地址（转发地址）的信")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("sent", help="Agent 写的、已发出的信")
+    p.add_argument("--limit", type=int, default=200)
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("audit")
+    p.add_argument("--limit", type=int, default=200)
+    p.add_argument("--json", action="store_true")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        if args.command == "mcp":
+            agent = args.agent.strip()
+            if not agent or agent == "user":
+                raise GateError("--agent 不能为空，也不能叫 user")
+            return serve_mcp(agent)
+        return cmd_gate(args)
+    except GateError as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

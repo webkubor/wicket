@@ -1,0 +1,15 @@
+{
+  "_说明": "发件人名单的匹配用例：Python（tests/test_contacts.py）和前端（desktop/src/senderRules.test.ts）都跑这一份，保证两边判断一致",
+  "system_local": {
+    "no-reply": true, "noreply": true, "donotreply": true, "notifications": true, "billing": true,
+    "news-digest": true, "alerts2": true, "em": false, "alice": false, "newsroom": false, "infoq": false
+  },
+  "bulk_host": {
+    "em1.cloudflare.com": true, "em.cloudflare.com": true, "mg.gitlab.com": true, "e2.example.com": true,
+    "mail.ru": false, "dev.example.com": false, "email2go.example.com": false, "github.com": false
+  },
+  "brand_domain": {
+    "noreply@mail.github.com": "github.com", "service@mail.alipay.com.cn": "alipay.com.cn",
+    "a@news.bbc.co.uk": "bbc.co.uk", "friend@gmail.com": null, "x@vip.qq.com": null, "not-an-address": null
+  }
+}

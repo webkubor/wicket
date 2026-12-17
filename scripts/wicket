@@ -1,0 +1,4101 @@
+#!/usr/bin/env python3
+"""
+wicket · 多邮箱账号管理 CLI（Apple Mail + Chrome 已登录 Google 账号）。
+
+职责：清点账号、按账号列信/搜信/读正文/标记已读、文件夹统计、统计摘要。
+发信通过配置的 SMTP 服务器，默认仅预览。
+
+边界：
+- 读信通道 0 = IMAP 直连（~/.config/wicket/imap.json + 钥匙串凭据，可读可写，推荐）
+- 读信通道 1 = Apple Mail（AppleScript/JXA，走系统邮箱，无需凭据）
+- 读信通道 2 = Chrome 已登录但未配 IMAP 的账号（ego-browser 打开 Gmail 网页，只能列不能读正文）
+- 不做：星标、移动、删除、改账号设置（Gmail 的 flagged 属性写入实测报类型转换错误）
+
+依赖：python3（标准库）、osascript、ego-browser（仅 web 通道需要）。
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import email as email_lib
+import hashlib
+import imaplib
+import json
+import os
+import re
+import html
+import tempfile
+import smtplib
+import ssl
+from email import policy as email_policy
+from email.header import decode_header, make_header
+from email.message import EmailMessage
+from email.utils import getaddresses, parsedate_to_datetime
+from html.parser import HTMLParser
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+from urllib.request import urlopen
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+import sqlite3
+
+# App 内的脚本目录受签名保护，导入时不能写入 __pycache__。
+_previous_bytecode = sys.dont_write_bytecode
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    import wicket_attachments
+    import wicket_downloads
+    import wicket_library
+finally:
+    sys.path.pop(0)
+    sys.dont_write_bytecode = _previous_bytecode
+
+CHROME_SUPPORT = Path.home() / "Library/Application Support/Google/Chrome"
+
+# ---------- 终端输出层 ----------
+# CLI 和 TUI 共用同一套颜色语义：TUI 是终端界面，CLI 是终端输出，
+# 「好看」的标准应该一致，颜色定义只能有一份（两处各写一套必然走偏）。
+#
+# 用 ANSI 256/基本色而不是硬编码 RGB：终端主题千差万别，硬编码颜色在暗色/亮色
+# 主题下都难看。跟 TUI 的 curses 色号一一对应。
+COLOR = {
+    "dim": "\033[2m",     # 次要信息：日期、计数、提示
+    "sub": "\033[36m",    # 强调次要：通道名、发件人
+    "accent": "\033[35m", # 标题、账号名
+    "bold": "\033[1m",
+    "ok": "\033[32m",     # 成功、已读
+    "warn": "\033[33m",   # 未读、警示
+    "err": "\033[31m",
+    "reset": "\033[0m",
+}
+
+
+def color_enabled(stream=None) -> bool:
+    """要不要上色：管道输出、NO_COLOR、非 TTY 一律不上色（agent 读到的必须是干净文本）。"""
+    if os.environ.get("NO_COLOR"):
+        return False
+    if os.environ.get("WICKET_FORCE_COLOR"):
+        return True
+    stream = stream or sys.stdout
+    return bool(getattr(stream, "isatty", lambda: False)())
+
+
+def c(text: str, name: str, enabled: bool | None = None) -> str:
+    """给文本套色。enabled=None 时按 stdout 自动判断。"""
+    if not text:
+        return text
+    if enabled is None:
+        enabled = color_enabled()
+    if not enabled or name not in COLOR:
+        return text
+    return f"{COLOR[name]}{text}{COLOR['reset']}"
+
+
+def rule(width: int = 72) -> str:
+    """一条分隔线。"""
+    return c("─" * width, "dim")
+
+
+def truncate(text: str, width: int) -> str:
+    """按显示宽度截断（CJK 占两列），超出用省略号收尾。"""
+    text = text or ""
+    if width <= 1:
+        return text[:width]
+    out, used = [], 0
+    for ch in text:
+        w = 2 if ord(ch) > 0x2E80 else 1
+        if used + w > width - 1:
+            return "".join(out) + "…"
+        out.append(ch)
+        used += w
+    return "".join(out)
+
+
+def pad(text: str, width: int) -> str:
+    """按显示宽度右侧补空格（对齐表格用）。"""
+    text = text or ""
+    used = sum(2 if ord(ch) > 0x2E80 else 1 for ch in text)
+    return text + " " * max(0, width - used)
+
+
+# 验证码关键词：命中这些词的那一行，数字才优先当验证码看。
+# 中英双语覆盖：验证码/校验码/动态码/激活码 + verification/security/confirmation/one-time code + OTP。
+CODE_KEYWORDS = (
+    "验证码", "校验码", "动态码", "激活码", "一次性", "口令",
+    "verification", "verify", "security code", "confirmation",
+    "one-time code", "one time code", "otp", "code",
+)
+# `wicket codes` 不给 --query 时按主题找这些词（中英文都搜）。只放常出现在验证码邮件主题里的词组，
+# 单独的 "code" 不放：会命中「Claude Code」这类通知，挤掉真正的验证码邮件。
+CODE_SUBJECT_KEYWORDS = (
+    "验证码", "校验码", "动态码", "确认码", "安全码", "登录码",
+    "verification", "verify", "security code", "sign-in code", "sign in code", "login code",
+    "one-time", "passcode", "otp",
+)
+
+
+_SUBJECT_ASCII_RE = re.compile(
+    r"(?<![A-Za-z0-9])(" + "|".join(re.escape(k) for k in CODE_SUBJECT_KEYWORDS if k.isascii()) + r")(?![A-Za-z0-9])",
+    re.I)
+
+
+def subject_has_code_keyword(subject: str) -> bool:
+    """主题里有验证码关键词。英文按整词算：「googleVerify-xx.css」这种报错标题不算。"""
+    text = subject or ""
+    if any(k in text for k in CODE_SUBJECT_KEYWORDS if not k.isascii()):
+        return True
+    return bool(_SUBJECT_ASCII_RE.search(text))
+
+
+# 英文关键词按词边界匹配，避免 encode/barcode/unicode 这类词里含 "code" 被误判。
+_CODE_KEYWORDS_RE = re.compile(
+    r"\b(" + "|".join(re.escape(k) for k in CODE_KEYWORDS if k.isascii()) + r")\b", re.I)
+
+
+def _keyword_spans(line: str) -> list[tuple[int, int]]:
+    """这行里每个验证码关键词的位置。"""
+    spans = [m.span() for m in _CODE_KEYWORDS_RE.finditer(line)]
+    for k in CODE_KEYWORDS:
+        if not k.isascii():
+            spans += [(m.start(), m.end()) for m in re.finditer(re.escape(k), line)]
+    return spans
+
+
+def _has_keyword(line: str) -> bool:
+    return bool(_keyword_spans(line))
+
+
+# 候选数字：前后不能紧挨字母数字（中文可以，「验证码为123456」照样认），
+# 也不能是版本号 / 日期 / 编号的一截（20261124.144430、GPA.3358-7392）。
+_CODE_NUM_RE = re.compile(r"(?<![A-Za-z0-9_])(?<![0-9A-Za-z][.,:/\-])\d{4,8}(?![A-Za-z0-9_])(?![.,:/\-][0-9A-Za-z])")
+# 关键词和验证码离得近才算一对：HTML 信压成一整行时，行尾地址里的邮编（CA 94107）不跟着沾光。
+_CODE_AFTER, _CODE_BEFORE = 60, 30
+
+
+def _not_year(v: str) -> bool:
+    return not re.fullmatch(r"(19|20)\d{2}", v)
+
+
+def _duration_numbers(line: str) -> set[str]:
+    """这行里明显是时长的数字（1600 秒 / 10 分钟），不当验证码。"""
+    out: set[str] = set()
+    for m in re.finditer(r"(\d{1,6})\s*(?:秒|分钟|分|小时|个小时|天|days?|hours?|minutes?|secs?|seconds?)", line, re.I):
+        out.add(m.group(1))
+    for m in re.finditer(r"(?:秒|分钟|分|小时|个小时|天|days?|hours?|minutes?)\s*(\d{1,6})", line, re.I):
+        out.add(m.group(1))
+    return out
+
+
+def extract_codes(body: str, limit: int = 5) -> list[str]:
+    """从邮件正文里提取验证码。
+
+    口径（关键词优先，与 lite-browser/packages/mailcase 对齐）：
+    ① 先扫含关键词的行 —— 关键词前后紧挨着（后 60 / 前 30 字内）的 4–8 位数字才是验证码；
+    ② 该行没数字时，看它**紧接着的下一两行**有没有独立成行的 4–8 位数字
+       （实测真邮件普遍是「您的验证码为：」下一行才是数字）；
+    ③ 一处都没命中、但全文某处提到过验证码关键词，才退回全文独立成行的数字；
+    ④ 都没有 → 空列表 ——「没提到验证码」不等于「验证码是 0」。
+
+    关键词优先、且不再「全文任意数字」兜底的原因：正文里 4–8 位数字一大把（订单号、金额、时长、追踪号），
+    只按长度猜会把无关数字报成验证码（实测 Google Play 订单收据被报出 5 个「验证码」）。
+    """
+    if not body:
+        return []
+    lines = [ln for ln in str(body).splitlines()]
+    hits: list[str] = []
+
+    def _add(v: str) -> None:
+        if v and v not in hits:
+            hits.append(v)
+
+    # ① / ② 关键词行（及其后紧跟的独立数字行）
+    for i, line in enumerate(lines):
+        if not line.strip():
+            continue
+        if not _has_keyword(line):
+            continue
+        dur = _duration_numbers(line)
+        spans = _keyword_spans(line)
+        near: list[tuple[int, str]] = []  # (离关键词多远, 数字)
+        for m in _CODE_NUM_RE.finditer(line):
+            v = m.group(0)
+            if not _not_year(v) or v in dur:
+                continue
+            gaps = [m.start() - e for s, e in spans if 0 <= m.start() - e <= _CODE_AFTER]
+            gaps += [s - m.end() for s, e in spans if 0 <= s - m.end() <= _CODE_BEFORE]
+            if gaps:
+                near.append((min(gaps), v))
+        if near:
+            _add(max(near, key=lambda t: (len(t[1]), -t[0]))[1])
+            continue
+        # 本行没数字 → 看后一两行有没有独立成行的数字
+        for j in range(i + 1, min(i + 3, len(lines))):
+            nxt = lines[j].strip()
+            if not nxt:
+                continue
+            solo = re.fullmatch(r"\d{4,8}", nxt)
+            if solo and _not_year(solo.group(0)):
+                _add(solo.group(0))
+                break
+            if _has_keyword(nxt):
+                break
+
+    # ③ 退回全文独立成行的数字——前提是正文里至少提过验证码关键词，否则订单收据之类会被乱报
+    if not hits and any(_has_keyword(ln) for ln in lines):
+        for line in lines:
+            solo = re.fullmatch(r"\d{4,8}", line.strip())
+            if solo and _not_year(solo.group(0)):
+                _add(solo.group(0))
+    return hits[:limit]
+
+
+def read_mark(read: bool | None) -> tuple[str, str]:
+    """已读状态 → (符号, 颜色名)。read=None 是 web 通道，拿不到状态。"""
+    if read is None:
+        return "○", "dim"
+    return ("·", "dim") if read else ("●", "warn")
+
+# Apple Mail 里读一个 mailbox 前 N 封邮件的 JXA。
+# whose() 过滤走服务端索引（毫秒级）；但读每封的属性是逐封懒加载（约 2-3 秒一封），
+# 所以「先筛后读 + 限制条数」是唯一不慢的顺序。
+JXA = r"""
+const Mail = Application('Mail');
+function run(argv) {
+  const req = JSON.parse(argv[0]);
+  const out = {ok: true};
+  try {
+    const acc = Mail.accounts.byName(req.account);
+    if (!acc) { out.ok = false; out.error = 'account-not-found: ' + req.account; return JSON.stringify(out); }
+    const mb = acc.mailboxes.byName(req.folder || 'INBOX');
+    if (!mb) { out.ok = false; out.error = 'mailbox-not-found: ' + req.folder; return JSON.stringify(out); }
+    const all = mb.messages;
+    const total = all.length;
+
+    if (req.op === 'folders') {
+      const boxes = [];
+      for (const m of acc.mailboxes()) {
+        let n = null;
+        try { n = m.messages.length; } catch (e) { n = null; }
+        boxes.push({name: m.name(), count: n});
+      }
+      out.folders = boxes;
+      return JSON.stringify(out);
+    }
+
+    let pool = all;
+    if (req.op === 'search' || req.op === 'codes') {
+      const key = req.scope === 'sender' ? 'sender' : (req.scope === 'body' ? 'content' : 'subject');
+      const filter = {};
+      filter[key] = {_contains: req.query};
+      try {
+        pool = all.whose(filter);
+      } catch (e) {
+        out.ok = false; out.error = 'search-failed: ' + String(e); return JSON.stringify(out);
+      }
+      out.matched = pool.length;
+    }
+
+    // 验证码提取：只回传正文，**提取逻辑放在 Python 侧**（extract_codes），
+    // 这样 Apple Mail 通道和 web 通道共用同一份口径，不会各写一套走偏。
+    if (req.op === 'codes') {
+      const items = [];
+      const n = Math.min(pool.length, Math.max(0, Math.min(req.limit || 3, 20)));
+      for (let i = 0; i < n; i++) {
+        const m = pool[i];
+        const item = {index: i, codes: []};
+        try { item.subject = m.subject(); } catch (e) { item.subject = ''; }
+        try { item.date = m.dateReceived().toString(); } catch (e) { item.date = ''; }
+        try { item.sender = m.sender(); } catch (e) { item.sender = ''; }
+        try { item.body = m.content().toString(); } catch (e) { item.body = ''; }
+        items.push(item);
+      }
+      out.total = total;
+      out.matched = pool.length;
+      out.items = items;
+      return JSON.stringify(out);
+    }
+
+    const limit = Math.max(0, Math.min(req.limit || 10, 50));
+    const items = [];
+    const n = Math.min(pool.length, limit);
+    for (let i = 0; i < n; i++) {
+      const m = pool[i];
+      const item = {index: i};
+      try { item.subject = m.subject(); } catch (e) { item.subject = ''; }
+      try { item.sender = m.sender(); } catch (e) { item.sender = ''; }
+      try { item.date = m.dateReceived().toString(); } catch (e) { item.date = ''; }
+      try { item.read = m.readStatus(); } catch (e) { item.read = null; }
+      try { item.content = m.content().toString(); } catch (e) { item.content = ''; }
+      items.push(item);
+    }
+    out.total = total;
+    out.items = items;
+    return JSON.stringify(out);
+  } catch (e) {
+    out.ok = false; out.error = String(e);
+    return JSON.stringify(out);
+  }
+}
+"""
+
+
+class WicketError(RuntimeError):
+    """wicket 的可读错误，直接展示给用户。"""
+
+
+def _require_apple_mail() -> None:
+    if "mail" not in enabled_channels():
+        raise WicketError("Apple Mail 未启用，请在 WICKET_CHANNELS 中显式加入 mail")
+
+
+def run_jxa(payload: dict) -> dict:
+    """跑一段 JXA 并解析回 JSON。"""
+    _require_apple_mail()
+    script = Path(os.environ.get("WICKET_JXA", "")) if os.environ.get("WICKET_JXA") else None
+    if script is None:
+        script = Path("/tmp/wicket-runtime.jxa")
+        script.write_text(JXA, encoding="utf-8")
+    proc = subprocess.run(
+        ["osascript", "-l", "JavaScript", str(script), json.dumps(payload)],
+        capture_output=True,
+        text=True,
+        timeout=int(os.environ.get("WICKET_TIMEOUT", "300")),
+    )
+    if proc.returncode != 0:
+        raise WicketError(f"osascript 失败: {proc.stderr.strip() or proc.stdout.strip()}")
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise WicketError(f"JXA 返回非 JSON: {proc.stdout[:200]}") from exc
+
+
+def chrome_accounts() -> list[dict]:
+    """从 Chrome 的 Local State / 各 profile Preferences 读出已登录的 Google 账号。"""
+    accounts: list[dict] = []
+    local_state = CHROME_SUPPORT / "Local State"
+    if local_state.exists():
+        try:
+            data = json.loads(local_state.read_text(encoding="utf-8"))
+            cache = data.get("profile", {}).get("info_cache", {})
+            for profile, info in cache.items():
+                if info.get("user_name"):
+                    accounts.append({
+                        "email": info.get("user_name"),
+                        "name": info.get("name"),
+                        "profile": profile,
+                        "source": "chrome",
+                    })
+        except (json.JSONDecodeError, OSError):
+            pass
+    for prefs in sorted(CHROME_SUPPORT.glob("*/Preferences")):
+        try:
+            data = json.loads(prefs.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        for info in data.get("account_info") or []:
+            if not info.get("email"):
+                continue
+            if any(a["email"] == info["email"] and a["profile"] == prefs.parent.name for a in accounts):
+                continue
+            accounts.append({
+                "email": info["email"],
+                "name": info.get("full_name"),
+                "profile": prefs.parent.name,
+                "source": "chrome",
+            })
+    return accounts
+
+
+def apple_accounts() -> list[dict]:
+    """列出 Apple Mail 已配置的账户（含文件夹与邮件数）。"""
+    _require_apple_mail()
+    payload = {"op": "folders", "account": None}
+    # 账户名未知时先枚举
+    script = Path("/tmp/wicket-accounts.jxa")
+    script.write_text(
+        r"""
+const Mail = Application('Mail');
+function run(argv) {
+  const out = [];
+  for (const a of Mail.accounts()) {
+    const rec = {name: a.name(), user: a.userName(), enabled: a.enabled()};
+    try { rec.type = a.accountType(); } catch (e) {}
+    try { rec.server = a.serverName(); } catch (e) {}
+    try { rec.port = a.port(); } catch (e) {}
+    const boxes = [];
+    for (const m of a.mailboxes()) {
+      let n = null;
+      try { n = m.messages.length; } catch (e) {}
+      boxes.push({name: m.name(), count: n});
+    }
+    rec.folders = boxes;
+    out.push(rec);
+  }
+  return JSON.stringify(out);
+}
+""",
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        ["osascript", "-l", "JavaScript", str(script)],
+        capture_output=True,
+        text=True,
+        timeout=int(os.environ.get("WICKET_TIMEOUT", "300")),
+    )
+    if proc.returncode != 0:
+        raise WicketError(f"读取 Apple Mail 失败: {proc.stderr.strip()}")
+    return json.loads(proc.stdout)
+
+
+def is_gmail(email: str) -> bool:
+    return email.lower().endswith("@gmail.com") or email.lower().endswith("@googlemail.com")
+
+
+# ---------- IMAP 直连通道 ----------
+# 直接连邮箱服务器读写，不依赖 Mail.app 和浏览器。凭据存 macOS 钥匙串（旧配置可用 kyvault），配置里只写引用，
+# 桌面端和 Agent 都经由本通道，邮箱密码不出本进程。
+
+IMAP_CONFIG = Path(os.environ.get("WICKET_IMAP_CONFIG") or (Path.home() / ".config/wicket/imap.json"))
+
+# 常见服务商的服务器地址。imap_id=True 的服务商要求登录后发 IMAP ID（RFC 2971），
+# 不发会在 SELECT 时报 Unsafe Login（网易系实测）。
+# server_search=False：服务器 SEARCH 不可靠（2026-12-07 实测 163 对主题里确有的英文词也返回空），
+# 改为取最近一批邮件头在本地匹配。
+PROVIDERS = {
+    "gmail": {"imap": ("imap.gmail.com", 993), "smtp": ("smtp.gmail.com", 465)},
+    "163": {"imap": ("imap.163.com", 993), "smtp": ("smtp.163.com", 465), "imap_id": True,
+            "server_search": False},
+    "126": {"imap": ("imap.126.com", 993), "smtp": ("smtp.126.com", 465), "imap_id": True,
+            "server_search": False},
+    "qq": {"imap": ("imap.qq.com", 993), "smtp": ("smtp.qq.com", 465)},
+}
+
+KYVAULT_FALLBACKS = [
+    Path.home() / ".local/bin/kyvault",
+    Path("/opt/homebrew/bin/kyvault"),
+    Path("/usr/local/bin/kyvault"),
+]
+
+
+def provider_of(address: str) -> str | None:
+    domain = address.rsplit("@", 1)[-1].lower()
+    return {
+        "gmail.com": "gmail", "googlemail.com": "gmail",
+        "163.com": "163", "126.com": "126",
+        "qq.com": "qq", "foxmail.com": "qq",
+    }.get(domain)
+
+
+def enabled_channels() -> set[str]:
+    """Apple Mail 会启动系统邮件应用，只接受当前调用方显式指定的 mail 通道。"""
+    req = _REQ.get()
+    env = req["env"] if req is not None else os.environ
+    raw = env.get("WICKET_CHANNELS", "").strip()
+    if not raw:
+        return {"imap", "web", "agently", "lark"}
+    return {part.strip() for part in raw.split(",") if part.strip()}
+
+
+def load_imap_config() -> list[dict]:
+    """读 IMAP 账号配置。文件只放地址和 kyvault 引用，不放任何明文凭据。"""
+    if not IMAP_CONFIG.exists():
+        return []
+    try:
+        data = json.loads(IMAP_CONFIG.read_text(encoding="utf-8"))
+    except ValueError:
+        raise WicketError(f"IMAP 配置不是合法 JSON：{IMAP_CONFIG}") from None
+    items = data.get("accounts", []) if isinstance(data, dict) else data
+    accounts = []
+    for item in items:
+        address = (item.get("email") or "").strip()
+        secret = (item.get("secret") or "").strip()
+        if not address or not secret:
+            raise WicketError("IMAP 配置里每个账号都要有 email 和 secret（keychain://wicket/<邮箱> 或 kyvault 引用）")
+        provider = item.get("provider") or provider_of(address)
+        preset = PROVIDERS.get(provider or "", {})
+        imap_host = item.get("imap_host") or preset.get("imap", (None, 993))[0]
+        if not imap_host:
+            raise WicketError(f"{address}：未知服务商，请在配置里写 imap_host / smtp_host")
+        accounts.append({
+            "email": address,
+            "display": item.get("display") or address,
+            "provider": provider or "custom",
+            "secret": secret,
+            "imap_host": imap_host,
+            "imap_port": int(item.get("imap_port") or preset.get("imap", (None, 993))[1]),
+            "smtp_host": item.get("smtp_host") or preset.get("smtp", (None, 465))[0],
+            "smtp_port": int(item.get("smtp_port") or preset.get("smtp", (None, 465))[1]),
+            "imap_id": bool(item.get("imap_id", preset.get("imap_id", False))),
+            "server_search": bool(item.get("server_search", preset.get("server_search", True))),
+        })
+    return accounts
+
+
+def kyvault_binary() -> str:
+    binary = shutil.which("kyvault") or next((str(p) for p in KYVAULT_FALLBACKS if p.exists()), None)
+    if not binary:
+        raise WicketError("找不到 kyvault，无法读写邮箱凭据")
+    return binary
+
+
+KEYCHAIN_SERVICE = "wicket"
+KEYCHAIN_PREFIX = "keychain://wicket/"
+SECURITY_BIN = "/usr/bin/security"
+
+
+def keychain_ref(address: str) -> str:
+    return KEYCHAIN_PREFIX + address.lower()
+
+
+def _keychain_quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def keychain_write(address: str, value: str) -> None:
+    """把邮箱密码存进 macOS 登录钥匙串（服务名 wicket，账户名 = 邮箱）。
+
+    走 `security -i` 从 stdin 读命令：`security add-generic-password -w 密码` 会把密码放进进程参数，
+    `ps` 看得见。security 的输出整个丢掉，不给明文回显的机会。
+    """
+    if "\n" in value or "\r" in value:
+        raise WicketError("密码里不能有换行")
+    command = (f"add-generic-password -U -s {KEYCHAIN_SERVICE} -a {_keychain_quote(address.lower())} "
+               f"-l {_keychain_quote('Wicket ' + address.lower())} -w {_keychain_quote(value)}\n")
+    try:
+        proc = subprocess.run([SECURITY_BIN, "-i"], input=command, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise WicketError(f"写入钥匙串失败（{type(exc).__name__}）") from None
+    if proc.returncode != 0:
+        raise WicketError(f"写入钥匙串失败（退出码 {proc.returncode}）")
+
+
+LEGACY_KEYCHAIN_PREFIX = "keychain://mailctl/"  # 改名前写的引用；wicket migrate 没迁成功时还要能读
+
+
+def keychain_read(address: str, service: str = KEYCHAIN_SERVICE) -> str:
+    try:
+        proc = subprocess.run([SECURITY_BIN, "find-generic-password", "-s", service,
+                               "-a", address.lower(), "-w"], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise WicketError(f"读取钥匙串失败（{type(exc).__name__}）") from None
+    if proc.returncode != 0:
+        raise WicketError(f"钥匙串里没有 {address} 的密码，请在 Wicket 里重新添加这个邮箱")
+    value = proc.stdout.rstrip("\n")
+    if not value:
+        raise WicketError(f"钥匙串里 {address} 的密码是空的")
+    return value
+
+
+def keychain_delete(address: str) -> bool:
+    try:
+        proc = subprocess.run([SECURITY_BIN, "delete-generic-password", "-s", KEYCHAIN_SERVICE,
+                               "-a", address.lower()], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return proc.returncode == 0
+
+
+def read_secret(ref: str) -> str:
+    """按引用取凭据明文：keychain://wicket/<邮箱> 走 macOS 钥匙串（默认），secret://... 走 kyvault（旧配置兼容）。
+
+    kyvault 分支：
+    只读 stdout，stderr 整个丢掉：kyvault 有把明文也写进 stderr 的已知问题，
+    stderr 一旦拼进错误信息，明文就会出现在终端、日志和 Agent 输出里。
+    """
+    if ref.startswith(KEYCHAIN_PREFIX):
+        return keychain_read(ref[len(KEYCHAIN_PREFIX):])
+    if ref.startswith(LEGACY_KEYCHAIN_PREFIX):
+        return keychain_read(ref[len(LEGACY_KEYCHAIN_PREFIX):], "mailctl")
+    binary = kyvault_binary()
+    try:
+        proc = subprocess.run([binary, "get", ref], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise WicketError(f"读取凭据 {ref} 失败（{type(exc).__name__}）") from None
+    if proc.returncode != 0:
+        raise WicketError(f"kyvault 读取 {ref} 失败（退出码 {proc.returncode}）")
+    value = proc.stdout.strip()
+    if not value:
+        raise WicketError(f"kyvault 里 {ref} 是空的")
+    return value
+
+
+def _imap_text(data) -> str:
+    parts = []
+    for item in data or []:
+        if isinstance(item, bytes):
+            parts.append(item.decode("utf-8", "replace"))
+        elif isinstance(item, tuple):
+            parts.append(item[0].decode("utf-8", "replace"))
+    return " ".join(parts)[:200]
+
+
+def _imap_quote(text: str) -> str:
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def utf7_encode(name: str) -> str:
+    """IMAP 文件夹名用的修改版 UTF-7（RFC 3501 §5.1.3）。中文文件夹名要靠它。"""
+    out, buf = [], []
+
+    def flush():
+        if buf:
+            raw = "".join(buf).encode("utf-16-be")
+            out.append("&" + base64.b64encode(raw).decode("ascii").rstrip("=").replace("/", ",") + "-")
+            buf.clear()
+
+    for ch in name:
+        if 0x20 <= ord(ch) <= 0x7E:
+            flush()
+            out.append("&-" if ch == "&" else ch)
+        else:
+            buf.append(ch)
+    flush()
+    return "".join(out)
+
+
+def utf7_decode(name: str) -> str:
+    def repl(match):
+        chunk = match.group(1)
+        if not chunk:
+            return "&"
+        padded = chunk.replace(",", "/") + "=" * (-len(chunk) % 4)
+        return base64.b64decode(padded).decode("utf-16-be", "replace")
+    return re.sub(r"&([^-]*)-", repl, name)
+
+
+# 常驻服务（wicket serve）用的状态；普通命令里都是空的、不起作用
+import contextvars
+import threading
+from collections import OrderedDict
+
+_IN_SERVER = False
+_REQ: contextvars.ContextVar = contextvars.ContextVar("wicket_request", default=None)
+_POOL: dict = {}
+_POOL_LOCK = threading.Lock()
+_LIST_CACHE: dict = {}
+_READ_CACHE: OrderedDict = OrderedDict()
+
+
+class ImapSession:
+    """一次 IMAP 会话：连上、登录、（网易系）发 ID，用完必退出。"""
+
+    def __init__(self, acc: dict, password: str | None = None):
+        self.acc = acc
+        self.password = password  # 只在「添加邮箱」验证时传，平时从钥匙串现取
+        self.conn = None
+
+    def __enter__(self):
+        if _IN_SERVER and self.password is None:
+            return self._enter_pooled()
+        return self._open()
+
+    def _enter_pooled(self):
+        """常驻服务里：同一个邮箱复用已登录的连接，省掉连服务器、TLS、登录这几次往返。同一邮箱一次只给一个请求用。"""
+        key = self.acc["key"]
+        with _POOL_LOCK:
+            entry = _POOL.setdefault(key, {"conn": None, "lock": threading.Lock(), "used": 0.0})
+        entry["lock"].acquire()
+        self._pooled = entry
+        conn = entry["conn"]
+        if conn is not None and time.monotonic() - entry["used"] > 60:
+            try:  # 闲置久了服务器可能已经断开：先探一下
+                if conn.noop()[0] != "OK":
+                    raise imaplib.IMAP4.abort("noop")
+            except Exception:
+                self._close(conn)
+                conn = entry["conn"] = None
+        if conn is None:
+            try:
+                conn = entry["conn"] = self._open()
+            except BaseException:
+                self._pooled = None
+                entry["lock"].release()
+                raise
+        self.conn = conn
+        return conn
+
+    def _open(self):
+        acc = self.acc
+        try:
+            conn = imaplib.IMAP4_SSL(acc["imap_host"], acc["imap_port"],
+                                     ssl_context=ssl.create_default_context(), timeout=60)
+        except OSError as exc:
+            raise WicketError(f"连不上 {acc['imap_host']}（{type(exc).__name__}）") from None
+        try:
+            conn.login(acc["email"], self.password if self.password is not None else read_secret(acc["secret"]))
+            if acc.get("imap_id"):
+                imaplib.Commands.setdefault("ID", ("NONAUTH", "AUTH", "SELECTED"))
+                conn._simple_command("ID", '("name" "wicket" "version" "1.0" "vendor" "webkubor")')
+        except imaplib.IMAP4.error as exc:
+            self._close(conn)
+            raise WicketError(f"{acc['email']} 登录失败：{str(exc)[:160]}") from None
+        except WicketError:
+            self._close(conn)
+            raise
+        self.conn = conn
+        return conn
+
+    def __exit__(self, exc_type=None, exc=None, tb=None):
+        entry = getattr(self, "_pooled", None)
+        if entry is None:
+            self._close(self.conn)
+            return False
+        self._pooled = None
+        entry["used"] = time.monotonic()
+        # 网络 / 协议层出错，连接状态不可信：丢掉，下次重连；业务错误（找不到信等）连接还能接着用
+        if exc_type is not None and not issubclass(exc_type, WicketError):
+            self._close(entry["conn"])
+            entry["conn"] = None
+        entry["lock"].release()
+        return False
+
+    @staticmethod
+    def _close(conn) -> None:
+        if conn is None:
+            return
+        try:
+            conn.logout()
+        except Exception:
+            pass
+
+
+def imap_select(conn, folder: str, readonly: bool = True) -> int:
+    typ, data = conn.select(_imap_quote(utf7_encode(folder or "INBOX")), readonly=readonly)
+    if typ != "OK":
+        raise WicketError(f"打不开文件夹 {folder}：{_imap_text(data)}")
+    try:
+        return int(data[0] or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _decode_header(value) -> str:
+    if not value:
+        return ""
+    try:
+        return str(make_header(decode_header(str(value)))).strip()
+    except Exception:
+        return str(value).strip()
+
+
+def _iso_date(value: str) -> str:
+    if not value:
+        return ""
+    try:
+        return parsedate_to_datetime(value).isoformat()
+    except (TypeError, ValueError, IndexError):
+        return value
+
+
+def _imap_search(conn, query, scope: str, server_search: bool = True) -> list[str]:
+    """返回按 UID 升序的 UID 列表（UID 越大越新）。query 可以是多个关键词（命中任意一个就算）。"""
+    if isinstance(query, (list, tuple)):
+        if not server_search:
+            return _local_search(conn, query, scope)
+        found: set[str] = set()
+        for q in query:
+            found.update(_imap_search(conn, q, scope, True))
+        return sorted(found, key=int)
+    if query and not server_search:
+        return _local_search(conn, query, scope)
+    if not query:
+        typ, data = conn.uid("SEARCH", None, "ALL")
+    else:
+        key = {"subject": "SUBJECT", "sender": "FROM", "body": "BODY"}.get(scope, "SUBJECT")
+        if query.isascii():
+            typ, data = conn.uid("SEARCH", None, key, _imap_quote(query))
+        else:
+            conn.literal = query.encode("utf-8")
+            try:
+                typ, data = conn.uid("SEARCH", "CHARSET", "UTF-8", key)
+            except imaplib.IMAP4.error:
+                typ, data = "NO", []
+            if typ != "OK":
+                return _local_search(conn, query, scope)
+    if typ != "OK":
+        raise WicketError(f"搜索失败：{_imap_text(data)}")
+    return [uid.decode() for uid in (data[0] or b"").split()]
+
+
+LOCAL_SEARCH_WINDOW = 300
+
+
+def _local_search(conn, query, scope: str) -> list[str]:
+    """服务器不支持 UTF-8 搜索时的兜底：取最近一批邮件头，本地按主题/发件人匹配。"""
+    typ, data = conn.uid("SEARCH", None, "ALL")
+    if typ != "OK":
+        raise WicketError(f"搜索失败：{_imap_text(data)}")
+    uids = [uid.decode() for uid in (data[0] or b"").split()][-LOCAL_SEARCH_WINDOW:]
+    if scope == "body":
+        raise WicketError("该邮箱服务器的搜索不可靠，正文搜索暂不支持，请改搜主题或发件人")
+    field = "sender" if scope == "sender" else "subject"
+    needles = [q.lower() for q in ([query] if isinstance(query, str) else query)]
+    return [row["uid"] for row in imap_fetch_headers(conn, uids)
+            if any(n in (row.get(field) or "").lower() for n in needles)]
+
+
+_UID_RE = re.compile(rb"UID (\d+)")
+_FLAGS_RE = re.compile(rb"FLAGS \(([^)]*)\)")
+
+
+def imap_fetch_headers(conn, uids: list[str]) -> list[dict]:
+    """按给定 UID 顺序取邮件头和已读状态。不会改变已读状态（BODY.PEEK）。"""
+    if not uids:
+        return []
+    typ, data = conn.uid("FETCH", ",".join(uids),
+                         "(UID FLAGS BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE)])")
+    if typ != "OK":
+        raise WicketError(f"读取邮件头失败：{_imap_text(data)}")
+    found: dict[str, dict] = {}
+    last_uid = None
+    for item in data or []:
+        if isinstance(item, tuple):
+            meta, header = item[0], item[1]
+            uid_match = _UID_RE.search(meta)
+            if not uid_match:
+                continue
+            last_uid = uid_match.group(1).decode()
+            msg = email_lib.message_from_bytes(header or b"")
+            flags = _FLAGS_RE.search(meta)
+            found[last_uid] = {
+                "uid": last_uid,
+                "sender": _decode_header(msg.get("From")),
+                "subject": _decode_header(msg.get("Subject")),
+                "date": _iso_date(msg.get("Date", "")),
+                "read": (b"\\Seen" in flags.group(1)) if flags else None,
+                "recipients": header_addresses(msg.get("To"), msg.get("Cc")),
+            }
+        elif isinstance(item, bytes) and last_uid in found and found[last_uid]["read"] is None:
+            # 有的服务器把 FLAGS 放在字面量之后单独一段
+            flags = _FLAGS_RE.search(item)
+            if flags:
+                found[last_uid]["read"] = b"\\Seen" in flags.group(1)
+    return [found[uid] for uid in uids if uid in found]
+
+
+def _mailbox_sig(conn, exists: int) -> tuple:
+    """刚 SELECT 完的文件夹状态：UIDVALIDITY + UIDNEXT + 封数都没变，说明没进新信、没删信。"""
+    def peek(name):
+        vals = conn.untagged_responses.get(name) or [b""]
+        return (vals[-1] or b"").decode(errors="replace") if isinstance(vals[-1], bytes) else str(vals[-1])
+    return (peek("UIDVALIDITY"), peek("UIDNEXT"), exists)
+
+
+def _refresh_flags(conn, rows: list[dict]) -> None:
+    """缓存的列表只差已读状态可能被别的客户端改了：一次 FETCH FLAGS 补上。"""
+    uids = [r["uid"] for r in rows if r.get("uid")]
+    if not uids:
+        return
+    typ, data = conn.uid("FETCH", ",".join(uids), "(UID FLAGS)")
+    if typ != "OK":
+        raise imaplib.IMAP4.abort("flags")
+    seen = {}
+    for item in data or []:
+        raw = item[0] if isinstance(item, tuple) else item
+        if not isinstance(raw, bytes):
+            continue
+        u, f = _UID_RE.search(raw), _FLAGS_RE.search(raw)
+        if u and f:
+            seen[u.group(1).decode()] = b"\\Seen" in f.group(1)
+    for r in rows:
+        if r["uid"] in seen:
+            r["read"] = seen[r["uid"]]
+
+
+LIST_FRESH_SECONDS = 8
+
+
+def _list_rows(conn, acc, folder, limit, query, scope, alias, cache_key, hit, sig) -> list[dict]:
+    now = time.monotonic()
+    if hit and hit["sig"] == sig and now - hit["at"] < 300:
+        rows = [dict(r) for r in hit["rows"]]
+        _refresh_flags(conn, rows)  # 没进新信：只补已读状态，省掉搜索和取信头
+    elif alias:
+        rows = _alias_rows(conn, acc, alias, limit, query, scope)
+    else:
+        uids = _imap_search(conn, query, scope, acc.get("server_search", True))
+        wanted = list(reversed(uids[-max(1, min(limit, 200)):]))
+        rows = imap_fetch_headers(conn, wanted)
+    if cache_key:
+        same = hit and hit["sig"] == sig and now - hit["at"] < 300
+        _LIST_CACHE[cache_key] = {"sig": sig, "rows": [dict(r) for r in rows],
+                                  "at": hit["at"] if same else now, "checked": now}
+    return rows
+
+
+def imap_list(acc: dict, folder: str = "INBOX", limit: int = 20,
+              query: str | None = None, scope: str = "subject", alias: str | None = None) -> list[dict]:
+    aliases = load_aliases(acc["key"])
+    cache_key = (acc["key"], folder, limit) if _IN_SERVER and not alias and not query else None
+    hit = _LIST_CACHE.get(cache_key) if cache_key else None
+    if hit and time.monotonic() - hit["checked"] < LIST_FRESH_SECONDS:
+        rows = [dict(r) for r in hit["rows"]]  # 几秒内刚核对过（预取、提醒、切换常常挤在一起）：不再问服务器
+    else:
+        with ImapSession(acc) as conn:
+            exists = imap_select(conn, folder)
+            sig = _mailbox_sig(conn, exists) if cache_key else None
+            rows = _list_rows(conn, acc, folder, limit, query, scope, alias, cache_key, hit, sig)
+    return [{
+        "index": i,
+        "uid": row["uid"],
+        "date": row["date"],
+        "sender": row["sender"],
+        "subject": row["subject"],
+        "read": row["read"],
+        "to": ", ".join(row["recipients"][:5]),
+        "alias": alias_of(row["recipients"], aliases),
+        "folder": folder,
+        "account": acc["key"],
+        "channel": "imap",
+    } for i, row in enumerate(rows)]
+
+
+# ---------- 转发地址（Cloudflare Email Routing 等），登记在 wicket alias 里 ----------
+
+def alias_config() -> Path:
+    return Path(os.environ.get("WICKET_ALIAS_CONFIG") or (Path.home() / ".config/wicket/aliases.json"))
+
+
+ALIAS_SCAN_WINDOW = 400
+ALIAS_INDEX_CHUNK = 300
+ALIAS_INDEX_BUDGET = float(os.environ.get("WICKET_ALIAS_INDEX_BUDGET") or 6.0)
+
+
+def header_addresses(*values) -> list[str]:
+    """把 To / Cc 头拆成小写地址列表（去重、保序）。"""
+    out: list[str] = []
+    for _name, addr in getaddresses([_decode_header(v) for v in values if v]):
+        addr = addr.strip().lower()
+        if "@" in addr and addr not in out:
+            out.append(addr)
+    return out
+
+
+def load_aliases(account: str | None = None) -> list[dict]:
+    """读本机登记的转发地址；account 给了就只留转发到这个邮箱的。读不到就当没有。"""
+    try:
+        data = json.loads(alias_config().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    items = [a for a in (data.get("aliases") or []) if isinstance(a, dict) and a.get("address")
+             and a.get("enabled", True)] if isinstance(data, dict) else []
+    if account:
+        items = [a for a in items if a.get("target") == account.lower()]
+    return items
+
+
+def alias_of(recipients: list[str], aliases: list[dict]) -> str:
+    """这封信是经哪个转发地址来的；不是转发来的返回空串。精确地址优先于 catch-all。"""
+    if not aliases or not recipients:
+        return ""
+    exact = {a["address"] for a in aliases if not a.get("catch_all")}
+    for addr in recipients:
+        if addr in exact:
+            return addr
+    zones = {a["address"][2:] for a in aliases if a.get("catch_all")}
+    for addr in recipients:
+        if addr.split("@", 1)[1] in zones:
+            return addr
+    return ""
+
+
+def _alias_needle(alias: str) -> str:
+    alias = alias.strip().lower()
+    return alias[1:] if alias.startswith("*@") else alias
+
+
+def _alias_index_path(acc: dict) -> Path:
+    safe = re.sub(r"[^a-z0-9@._-]", "_", acc["key"].lower())
+    return alias_config().parent / "alias-index" / f"{safe}.json"
+
+
+def _fetch_recipients(conn, uids: list[str]) -> dict[str, list[str]]:
+    """只取 To / Cc，给收件地址索引用（比取整套邮件头快）。"""
+    out: dict[str, list[str]] = {}
+    if not uids:
+        return out
+    typ, data = conn.uid("FETCH", ",".join(uids), "(UID BODY.PEEK[HEADER.FIELDS (TO CC)])")
+    if typ != "OK":
+        raise WicketError(f"读取邮件头失败：{_imap_text(data)}")
+    for item in data or []:
+        if isinstance(item, tuple):
+            match = _UID_RE.search(item[0])
+            if match:
+                msg = email_lib.message_from_bytes(item[1] or b"")
+                out[match.group(1).decode()] = header_addresses(msg.get("To"), msg.get("Cc"))
+    return out
+
+
+def alias_index_update(conn, acc: dict, budget: float = ALIAS_INDEX_BUDGET) -> dict:
+    """服务器搜不了收件人的邮箱（163 / 126）：在本机记一份「哪封信是发给别的地址的」。
+
+    每次先补上新来的信，再在时间预算内往更早的信回填，直到整个收件箱扫完。只记收件地址，不记主题和正文。
+    """
+    path = _alias_index_path(acc)
+    try:
+        idx = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        idx = {}
+    if not isinstance(idx, dict) or not isinstance(idx.get("hits"), dict):
+        idx = {"hi": 0, "lo": 0, "hits": {}}
+    typ, data = conn.uid("SEARCH", None, "ALL")
+    if typ != "OK":
+        raise WicketError(f"搜索失败：{_imap_text(data)}")
+    uids = sorted(int(u) for u in (data[0] or b"").split())
+    own = acc["key"].lower()
+    started = time.monotonic()
+
+    def scan(batch: list[int]) -> None:
+        for uid, recipients in _fetch_recipients(conn, [str(u) for u in batch]).items():
+            if any(addr != own for addr in recipients):
+                idx["hits"][uid] = recipients
+
+    hi, lo = int(idx.get("hi") or 0), int(idx.get("lo") or 0)
+    fresh = [u for u in uids if u > hi] if hi else uids[-ALIAS_INDEX_CHUNK:]
+    for i in range(0, len(fresh), ALIAS_INDEX_CHUNK):
+        scan(fresh[i:i + ALIAS_INDEX_CHUNK])
+    if fresh:
+        idx["hi"] = fresh[-1]
+        idx["lo"] = lo or fresh[0]
+    older = [u for u in uids if u < int(idx.get("lo") or 0)]
+    while older and time.monotonic() - started < budget:
+        batch = older[-ALIAS_INDEX_CHUNK:]
+        older = older[:-ALIAS_INDEX_CHUNK]
+        scan(batch)
+        idx["lo"] = batch[0]
+    alive = {str(u) for u in uids}
+    idx["hits"] = {u: r for u, r in idx["hits"].items() if u in alive}
+    idx["complete"] = not older
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(idx, f)
+    os.replace(tmp, path)
+    return idx
+
+
+def _alias_rows(conn, acc: dict, alias: str, limit: int, query: str | None, scope: str) -> list[dict]:
+    """只要发给某个转发地址的信。服务器能按收件人搜就让它搜，否则查本机的收件地址索引。"""
+    needle = _alias_needle(alias)
+    if scope == "body" and query:
+        raise WicketError("在转发地址里暂不支持搜正文，请改搜主题或发件人")
+    limit = max(1, min(limit, 200))
+    uids: list[str] | None = None
+    if acc.get("server_search", True):
+        typ, data = conn.uid("SEARCH", None, "OR", "TO", _imap_quote(needle), "CC", _imap_quote(needle))
+        if typ == "OK":
+            uids = [u.decode() for u in (data[0] or b"").split()]
+    if uids is None:
+        hits = alias_index_update(conn, acc)["hits"]
+        uids = sorted((u for u, recipients in hits.items() if any(needle in addr for addr in recipients)), key=int)
+    rows = imap_fetch_headers(conn, list(reversed(uids[-ALIAS_SCAN_WINDOW:])))
+    rows = [r for r in rows if any(needle in addr for addr in r["recipients"])]
+    if query:
+        field = "sender" if scope == "sender" else "subject"
+        low = query.lower()
+        rows = [r for r in rows if low in (r.get(field) or "").lower()]
+    return rows[:limit]
+
+
+# ---------- Agent Mail（agent.qq.com），经腾讯官方命令行 agently-cli ----------
+#
+# Wicket 不存它的凭据：登录态在 agently-cli 自己的钥匙串条目里。这里只缓存「是哪个地址」，
+# 这样列账号时不用每次联网问一遍。
+
+def agently_config() -> Path:
+    return Path(os.environ.get("WICKET_AGENTLY_CONFIG") or (Path.home() / ".config/wicket/agently.json"))
+
+
+AGENTLY_INSTALL_HINT = "npm install -g @tencent-qqmail/agently-cli"
+AGENTLY_BIN_DIRS = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "~/.local/share/mise/shims",
+                    "~/.npm-global/bin", "~/.bun/bin")
+AGENTLY_DIRS = {"inbox": "inbox", "sent": "sent", "trash": "trash", "spam": "spam"}
+AGENTLY_LOGIN_EXPIRED = "Agent Mail 登录过期，请重新登录"
+
+
+def agently_bin() -> str | None:
+    env = os.environ.get("WICKET_AGENTLY_BIN")
+    if env is not None:  # 设成空串 = 当作没装（测试用）
+        return env if env and Path(env).exists() else None
+    found = shutil.which("agently-cli")
+    if found:
+        return found
+    for d in AGENTLY_BIN_DIRS:
+        candidate = Path(d).expanduser() / "agently-cli"
+        if candidate.exists() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def _agently_env() -> dict:
+    extra = [str(Path(d).expanduser()) for d in AGENTLY_BIN_DIRS]
+    return {**os.environ, "PATH": ":".join([*extra, os.environ.get("PATH", "/usr/bin:/bin")])}
+
+
+def _first_json(text: str):
+    """agently-cli 的 JSON 后面可能跟一行 tip，只取第一个 JSON 对象。"""
+    start = text.find("{")
+    if start < 0:
+        return None
+    try:
+        return json.JSONDecoder().raw_decode(text[start:])[0]
+    except ValueError:
+        return None
+
+
+def run_agently(args: list[str], timeout: int = 60, cwd: str | None = None) -> dict:
+    """跑一条 agently-cli 命令，返回它的 data。失败统一成 WicketError。"""
+    binary = agently_bin()
+    if not binary:
+        raise WicketError(f"没装 Agent Mail 命令行：{AGENTLY_INSTALL_HINT}")
+    try:
+        proc = subprocess.run([binary, *args], capture_output=True, text=True, timeout=timeout, cwd=cwd,
+                              env=_agently_env(), stdin=subprocess.DEVNULL, check=False)
+    except subprocess.TimeoutExpired:
+        raise WicketError(f"Agent Mail 没有响应（{timeout} 秒）") from None
+    except OSError as exc:
+        raise WicketError(f"Agent Mail 命令行启动失败（{type(exc).__name__}）") from None
+    payload = _first_json(proc.stdout) or _first_json(proc.stderr)
+    if not isinstance(payload, dict):
+        raise WicketError("Agent Mail 命令行的输出看不懂")
+    if not payload.get("ok"):
+        err = payload.get("error") or {}
+        kind, msg = str(err.get("type") or ""), str(err.get("message") or "")
+        if kind in ("invalid_grant", "unauthorized", "unauthenticated", "invalid_token") or "re-authenticate" in msg:
+            raise WicketError(AGENTLY_LOGIN_EXPIRED)
+        raise WicketError(f"Agent Mail 报错：{msg or kind or '未知原因'}")
+    data = payload.get("data")
+    return data if isinstance(data, dict) else {}
+
+
+def agently_state() -> dict:
+    try:
+        data = json.loads(agently_config().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_agently_state(state: dict) -> None:
+    agently_config().parent.mkdir(parents=True, exist_ok=True)
+    tmp = agently_config().with_name(agently_config().name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, agently_config())
+
+
+def agently_refresh() -> dict:
+    """联网问一次「我是谁」，把地址记到本地。登录过期等错误原样抛出。"""
+    data = run_agently(["+me"], timeout=20)
+    aliases = [a for a in (data.get("aliases") or []) if isinstance(a, dict) and a.get("email")]
+    if not aliases:
+        raise WicketError("Agent Mail 账号下没有邮箱地址")
+    primary = next((a for a in aliases if a.get("is_primary")), aliases[0])
+    state = {**agently_state(), "email": str(primary["email"]).lower(),
+             "aliases": [str(a["email"]).lower() for a in aliases],
+             "checked_at": datetime.now().astimezone().isoformat(timespec="seconds")}
+    _save_agently_state(state)
+    return state
+
+
+def agently_account(*, local_only: bool = False) -> dict | None:
+    """本地记着的 Agent Mail 账号；没记过就问一次（问不到也记下，免得每次列账号都卡在联网上）。"""
+    if not agently_bin():
+        return None
+    state = agently_state()
+    if state and not state.get("email") and _stale(state.get("checked_at"), hours=1):
+        state = {}  # 上次没问到（没登录）：隔一小时再问一次，免得在外面登录后一直不出现
+    if not state and not local_only:
+        try:
+            state = agently_refresh()
+        except WicketError:
+            _save_agently_state({"email": "", "checked_at": datetime.now().astimezone().isoformat(timespec="seconds")})
+            return None
+    if not state.get("email") or state.get("hidden"):
+        return None
+    email = state["email"]
+    return {"key": email, "email": email, "display": "Agent Mail", "kind": "agently", "provider": "agentmail",
+            "gmail": False, "enabled": True, "server": "agent.qq.com", "port": None, "folders": [],
+            "channel": "agently", "chrome_profile": None}
+
+
+def _stale(stamp, hours: float) -> bool:
+    try:
+        then = datetime.fromisoformat(str(stamp))
+    except ValueError:
+        return True
+    return (datetime.now().astimezone() - then).total_seconds() > hours * 3600
+
+
+def _agently_sender(item: dict) -> str:
+    who = item.get("from") or {}
+    name, addr = str(who.get("name") or "").strip(), str(who.get("email") or "").strip()
+    return f"{name} <{addr}>" if name and addr else (addr or name)
+
+
+def _agently_people(items) -> str:
+    return ", ".join(str(p.get("email") or "") for p in (items or []) if isinstance(p, dict) and p.get("email"))
+
+
+def agently_list(acc: dict, folder: str = "INBOX", limit: int = 20,
+                 query: str | None = None, scope: str = "subject") -> list[dict]:
+    limit = max(1, min(limit, 200))
+    base = ["message", "+search", "--q", query] if query else ["message", "+list"]
+    if query:
+        base += ["--search-in", {"subject": "SEARCH_IN_SUBJECT", "body": "SEARCH_IN_CONTENT"}.get(scope, "SEARCH_IN_ALL")]
+    where = AGENTLY_DIRS.get(folder.lower())
+    if where:
+        base += ["--dir", where]
+    items: list[dict] = []
+    cursor = None
+    while len(items) < limit:
+        args = [*base, "--limit", str(min(50, limit - len(items)))]
+        if cursor:
+            args += ["--cursor", cursor]
+        data = run_agently(args)
+        batch = [i for i in (data.get("data") or []) if isinstance(i, dict)]
+        items.extend(batch)
+        page = data.get("pagination") or {}
+        cursor = page.get("next_cursor")
+        if not batch or not page.get("has_more") or not cursor:
+            break
+    if query and scope == "sender":
+        low = query.lower()
+        items = [i for i in items if low in _agently_sender(i).lower()]
+    return [{
+        "index": n, "uid": str(i.get("message_id") or ""), "date": _iso_date(str(i.get("created_at") or "")),
+        "sender": _agently_sender(i), "subject": str(i.get("subject") or ""), "read": i.get("is_read"),
+        "body": str(i.get("snippet") or ""), "to": _agently_people(i.get("to")), "alias": "",
+        "folder": folder, "account": acc["key"], "channel": "agently",
+    } for n, i in enumerate(items[:limit])]
+
+
+def agently_read(acc: dict, uid: str, folder: str = "INBOX") -> dict:
+    if not uid:
+        raise WicketError("请给 --uid（Agent Mail 的邮件号，msg_ 开头）")
+    data = run_agently(["message", "+read", "--id", str(uid)])
+    body = str(data.get("body") or "")
+    is_html = str(data.get("body_format") or "").upper() == "HTML"
+    text = html_to_text(body) if is_html else body
+    return {"account": acc["key"], "channel": "agently", "uid": str(uid), "folder": folder,
+            "attachments": wicket_attachments.agently_attachments(data),
+            "subject": str(data.get("subject") or ""), "sender": _agently_sender(data),
+            "to": _agently_people(data.get("to")), "cc": _agently_people(data.get("cc")),
+            "date": _iso_date(str(data.get("created_at") or "")), "body": text, "html": body if is_html else "",
+            "codes": extract_codes(text), "alias": ""}
+
+
+def agently_stats(acc: dict, folder: str = "INBOX") -> dict:
+    data = run_agently(["message", "+list", "--is-unread", "--limit", "50", "--dir", "inbox"])
+    unread = len(data.get("data") or [])
+    capped = bool((data.get("pagination") or {}).get("has_more"))
+    return {"account": acc["key"], "channel": "agently", "folder": folder, "total": None,
+            "unread": unread, "unread_capped": capped}
+
+
+def agently_send(sender: str, to: str, cc: str | None, subject: str, body: str) -> None:
+    # 自己排好版再交给它，不让它猜格式：两条通道发出去的样子一致
+    args = ["message", "+send", "--subject", subject, "--body", render_mail_html(body), "--body-format", "html"]
+    for addr in [a.strip() for a in re.split(r"[,;]", to) if a.strip()]:
+        args += ["--to", addr]
+    for addr in [a.strip() for a in re.split(r"[,;]", cc or "") if a.strip()]:
+        args += ["--cc", addr]
+    # agently-cli 默认只返回「待确认」并不发出；Wicket 这边用户已经确认过（--yes / 界面里点了发送），所以带 --confirmed。
+    data = run_agently([*args, "--confirmed"], timeout=120)
+    if data.get("confirmation_required") or not data.get("queued"):
+        raise WicketError("Agent Mail 没有把这封信发出去（它还在等确认），请稍后重试")
+
+
+def agently_status() -> dict:
+    binary = agently_bin()
+    out = {"installed": bool(binary), "version": "", "logged_in": False, "email": "", "aliases": [],
+           "error": "", "install_hint": AGENTLY_INSTALL_HINT, "hidden": bool(agently_state().get("hidden"))}
+    if not binary:
+        out["error"] = "本机没有 agently-cli"
+        return out
+    try:
+        ver = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=15,
+                             env=_agently_env(), stdin=subprocess.DEVNULL, check=False).stdout
+        match = re.search(r"\d+\.\d+\.\d+", ver)
+        out["version"] = match.group(0) if match else ""
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    try:
+        state = agently_refresh()
+    except WicketError as exc:
+        out["error"] = "还没登录，或登录已过期" if str(exc) == AGENTLY_LOGIN_EXPIRED else str(exc)
+        return out
+    out.update(logged_in=True, email=state["email"], aliases=state["aliases"])
+    return out
+
+
+_URL_RE = re.compile(r"https?://[^\s\"'<>]+")
+
+
+def agently_login(wait: float = 20.0) -> dict:
+    """后台启动 agently-cli auth login，等它打出授权链接就返回；用户在浏览器授权后它自己退出。"""
+    binary = agently_bin()
+    if not binary:
+        raise WicketError(f"没装 Agent Mail 命令行：{AGENTLY_INSTALL_HINT}")
+    log = agently_config().parent / "agently-login.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as out:
+        try:
+            proc = subprocess.Popen([binary, "auth", "login"], stdout=out, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, env=_agently_env(), start_new_session=True)
+        except OSError as exc:
+            raise WicketError(f"Agent Mail 命令行启动失败（{type(exc).__name__}）") from None
+    deadline = time.monotonic() + wait
+    url = ""
+    while time.monotonic() < deadline:
+        text = log.read_text(encoding="utf-8", errors="replace")
+        found = _URL_RE.search(text)
+        if found:
+            url = found.group(0)
+            break
+        if proc.poll() is not None:
+            break
+        time.sleep(0.3)
+    if not url:
+        tail = [ln for ln in log.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+        if proc.poll() == 0:  # 已经是登录状态，命令直接结束
+            state = dict(agently_state())
+            state.pop("hidden", None)
+            _save_agently_state(state)
+            return {"ok": True, "url": "", "already": True, "log": str(log)}
+        raise WicketError("没拿到授权链接" + (f"：{tail[-1][:120]}" if tail else ""))
+    state = dict(agently_state())
+    state.pop("hidden", None)
+    _save_agently_state(state)
+    return {"ok": True, "url": url, "already": False, "log": str(log)}
+
+
+# ---------- 飞书 / Lark 企业邮箱，经官方命令行 lark-cli ----------
+#
+# 公司邮箱跑在飞书（国内，brand=feishu）或 Lark（海外，brand=lark）上。lark-cli 一个 profile 对应一个应用 + 一个用户，
+# 登录态（token）在 lark-cli 自己的钥匙串里，Wicket 不碰。这里只记「哪个 profile 接进来了、对应哪个邮箱地址」。
+# 国内飞书和海外 Lark 用 profile 的 brand 区分，界面上分别叫「飞书邮箱」「Lark Mail」。
+
+def lark_config() -> Path:
+    return Path(os.environ.get("WICKET_LARK_CONFIG") or (Path.home() / ".config/wicket/lark.json"))
+
+
+LARK_INSTALL_HINT = "npm install -g @larksuite/cli"
+LARK_BRANDS = {"feishu": "飞书邮箱", "lark": "Lark Mail"}
+# 账号没开邮箱时给的去处：管理后台（管理员分配邮箱）和邮箱产品页
+LARK_LINKS = {"feishu": {"admin": "https://www.feishu.cn/admin", "mail": "https://www.feishu.cn/mail"},
+              "lark": {"admin": "https://www.larksuite.com/admin", "mail": "https://www.larksuite.com/mail"}}
+# 只要读信、标已读、发信这几项；登录是增量授权，不会冲掉这个 profile 已有的其他权限
+LARK_READ_SCOPES = ("mail:user_mailbox:readonly", "mail:user_mailbox.message:readonly",
+                    "mail:user_mailbox.message.address:read", "mail:user_mailbox.message.subject:read",
+                    "mail:user_mailbox.message.body:read")
+LARK_MAIL_SCOPES = (*LARK_READ_SCOPES, "mail:user_mailbox.message:modify", "mail:user_mailbox.message:send")
+LARK_FOLDERS = {"inbox": "INBOX", "sent": "SENT", "trash": "TRASH", "spam": "SPAM", "draft": "DRAFT",
+                "drafts": "DRAFT", "archive": "ARCHIVED"}
+LARK_LOGIN_EXPIRED = "飞书 / Lark 邮箱登录过期，请重新授权"
+_LARK_PROFILE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def lark_bin() -> str | None:
+    env = os.environ.get("WICKET_LARK_BIN")
+    if env is not None:  # 设成空串 = 当作没装（测试用）
+        return env if env and Path(env).exists() else None
+    found = shutil.which("lark-cli")
+    if found:
+        return found
+    for d in AGENTLY_BIN_DIRS:
+        candidate = Path(d).expanduser() / "lark-cli"
+        if candidate.exists() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def _lark_profile(profile: str) -> str:
+    if not profile or not _LARK_PROFILE_RE.match(profile):
+        raise WicketError(f"lark-cli 的 profile 名不对：{profile!r}")
+    return profile
+
+
+def run_lark(args: list[str], profile: str | None = None, timeout: int = 60, user: bool = True):
+    """跑一条 lark-cli 命令，返回它的结果（有 data 包一层就拆掉）。失败统一成 WicketError。"""
+    binary = lark_bin()
+    if not binary:
+        raise WicketError(f"没装飞书 / Lark 命令行：{LARK_INSTALL_HINT}")
+    argv = [binary, *args]
+    if user:
+        argv += ["--as", "user"]
+    if profile:
+        argv += ["--profile", _lark_profile(profile)]
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+                              env=_agently_env(), stdin=subprocess.DEVNULL, check=False)
+    except subprocess.TimeoutExpired:
+        raise WicketError(f"飞书 / Lark 命令行没有响应（{timeout} 秒）") from None
+    except OSError as exc:
+        raise WicketError(f"飞书 / Lark 命令行启动失败（{type(exc).__name__}）") from None
+    text = proc.stdout.strip() or proc.stderr.strip()
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        start = min([i for i in (text.find("{"), text.find("[")) if i >= 0], default=-1)
+        try:
+            payload = json.JSONDecoder().raw_decode(text[start:])[0] if start >= 0 else None
+        except ValueError:
+            payload = None
+    if payload is None:
+        raise WicketError("飞书 / Lark 命令行的输出看不懂")
+    if isinstance(payload, dict) and payload.get("ok") is False:
+        err = payload.get("error") or {}
+        kind, sub, msg = str(err.get("type") or ""), str(err.get("subtype") or ""), str(err.get("message") or "")
+        if kind == "authorization" or sub in ("missing_scope", "token_expired", "invalid_token", "not_logged_in"):
+            raise WicketError(LARK_LOGIN_EXPIRED)
+        raise WicketError(f"飞书 / Lark 报错：{msg or kind or '未知原因'}")
+    if isinstance(payload, dict) and payload.get("ok") is True and "data" in payload:
+        return payload["data"]
+    return payload
+
+
+def lark_state() -> dict:
+    try:
+        data = json.loads(lark_config().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"profiles": {}}
+    if not isinstance(data, dict) or not isinstance(data.get("profiles"), dict):
+        return {"profiles": {}}
+    return data
+
+
+def _save_lark_state(state: dict) -> None:
+    lark_config().parent.mkdir(parents=True, exist_ok=True)
+    tmp = lark_config().with_name(lark_config().name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, lark_config())
+
+
+def _lark_label(brand: str) -> str:
+    return LARK_BRANDS.get(brand, "飞书邮箱")
+
+
+def lark_accounts() -> list[dict]:
+    """接进来的飞书 / Lark 邮箱。只读本地记录，不联网，列账号不会卡。"""
+    if not lark_bin():
+        return []
+    out = []
+    for name, info in sorted(lark_state()["profiles"].items()):
+        if not isinstance(info, dict) or not info.get("email") or info.get("hidden"):
+            continue
+        brand = info.get("brand") if info.get("brand") in LARK_BRANDS else "feishu"
+        email = str(info["email"]).lower()
+        out.append({"key": email, "email": email, "display": _lark_label(brand), "kind": "lark",
+                    "provider": brand, "brand": brand, "lark_profile": name, "gmail": False, "enabled": True,
+                    "server": "open.larksuite.com" if brand == "lark" else "open.feishu.cn", "port": None,
+                    "folders": [], "channel": "lark", "chrome_profile": None})
+    return out
+
+
+def _lark_alias_cache(profile: str, primary: str) -> Path:
+    key = hashlib.sha256(f"{profile}\0{primary}".encode()).hexdigest()
+    config = lark_config()
+    return config.with_name(config.name + ".aliases") / key
+
+
+def _save_lark_aliases(path: Path, aliases: list[str]) -> None:
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+            tmp = Path(directory) / "aliases"
+            tmp.touch(mode=0o600)
+            tmp.write_text(json.dumps(aliases), encoding="utf-8")
+            os.replace(tmp, path)
+    except OSError:
+        pass  # 缓存写入失败不影响本次返回
+
+
+def _lark_identity(primary: str, aliases: list[str]) -> dict:
+    return {"display_email": aliases[0] if len(aliases) == 1 else primary, "send_as_aliases": aliases}
+
+
+def lark_addresses(profile: str, primary: str, *, local_only: bool = False) -> dict:
+    fallback = _lark_identity(primary, [])
+    cache = _lark_alias_cache(profile, primary)
+    if local_only:
+        try:
+            aliases = json.loads(cache.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return fallback
+        if not isinstance(aliases, list) or not all(isinstance(a, str) and EMAIL_RE.fullmatch(a) for a in aliases):
+            return fallback
+        return _lark_identity(primary, aliases)
+    try:
+        data = run_lark(["mail", "user_mailbox.settings", "send_as", "--user-mailbox-id", "me"],
+                        profile, timeout=8)
+    except WicketError:
+        return fallback
+    rows = data.get("sendable_addresses") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return fallback
+    addresses = [(row, str(row.get("email_address") or "").strip().lower())
+                 for row in rows if isinstance(row, dict)]
+    if {addr for row, addr in addresses if row.get("email_type") == "USER_PRIMARY"} != {primary}:
+        return fallback
+    aliases = sorted({addr for row, addr in addresses if row.get("email_type") == "USER_ALIAS"
+                      and row.get("is_selectable_in_lark_mail_client") is not False
+                      and EMAIL_RE.fullmatch(addr) and addr != primary})
+    _save_lark_aliases(cache, aliases)
+    return _lark_identity(primary, aliases)
+
+
+def _lark_profile_status(row: dict) -> dict:
+    """一个 profile 的授权情况：auth status 只读本地，不联网。"""
+    name = str(row.get("name") or "")
+    brand = row.get("brand") if row.get("brand") in LARK_BRANDS else "feishu"
+    out = {"profile": name, "brand": brand, "label": _lark_label(brand), "user": str(row.get("user") or ""),
+           "has_user": bool(row.get("user")), "active": bool(row.get("active")), "signed_in": False, "mail_ready": False, "missing_scopes": []}
+    try:
+        st = run_lark(["auth", "status"], name, timeout=20, user=False)
+    except WicketError as exc:
+        out["error"] = str(exc)
+        return out
+    user = ((st or {}).get("identities") or {}).get("user") or {}
+    granted = set(str(user.get("scope") or "").split())
+    status = str(user.get("status") or user.get("tokenStatus") or "")
+    out["signed_in"] = bool(user.get("available")) and status not in ("missing", "expired", "")
+    out["missing_scopes"] = [s for s in LARK_READ_SCOPES if s not in granted]
+    out["mail_ready"] = out["signed_in"] and not out["missing_scopes"]
+    return out
+
+
+def lark_status() -> dict:
+    binary = lark_bin()
+    out = {"installed": bool(binary), "version": "", "profiles": [], "error": "", "install_hint": LARK_INSTALL_HINT}
+    if not binary:
+        out["error"] = "本机没有 lark-cli"
+        return out
+    try:
+        ver = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=15,
+                             env=_agently_env(), stdin=subprocess.DEVNULL, check=False).stdout
+        match = re.search(r"\d+\.\d+\.\d+", ver)
+        out["version"] = match.group(0) if match else ""
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    try:
+        rows = run_lark(["profile", "list"], timeout=20, user=False)
+    except WicketError as exc:
+        out["error"] = str(exc)
+        return out
+    saved = lark_state()["profiles"]
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or not row.get("name"):
+            continue
+        item = _lark_profile_status(row)
+        info = saved.get(item["profile"]) or {}
+        item["email"] = str(info.get("email") or "")
+        item["connected"] = bool(item["email"]) and not info.get("hidden")
+        if item["connected"] and item["mail_ready"]:
+            item.update(lark_addresses(item["profile"], item["email"]))
+        item["dismissed"] = bool(info.get("dismissed")) and not item["connected"]
+        item["no_mailbox"] = bool(info.get("no_mailbox")) and not item["connected"]
+        item["links"] = LARK_LINKS[item["brand"]]
+        item.update(_lark_review_state(item["profile"]) if not item["mail_ready"] else {"pending_review": False, "review_url": ""})
+        out["profiles"].append(item)
+    return out
+
+
+def _lark_review_state(profile: str) -> dict:
+    """上次授权时，公司应用的邮件权限是不是还在等管理员审核（lark-cli 会在授权输出里写「待审核」和审核页链接）。"""
+    log = lark_config().parent / f"lark-login-{profile}.log"
+    try:
+        text = log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {"pending_review": False, "review_url": ""}
+    pending = "待审核" in text or "pending review" in text.lower()
+    found = re.search(r"https://open\.(?:feishu\.cn|larksuite\.com)/app/[^\s，。、]+", text) if pending else None
+    return {"pending_review": pending, "review_url": found.group(0) if found else ""}
+
+
+def lark_connect(profile: str) -> dict:
+    """联网问一次这个 profile 的邮箱地址，记下来，之后它就出现在账号列表里。"""
+    _lark_profile(profile)
+    rows = run_lark(["profile", "list"], timeout=20, user=False)
+    row = next((r for r in (rows if isinstance(rows, list) else []) if isinstance(r, dict) and r.get("name") == profile), None)
+    if not row:
+        raise WicketError(f"lark-cli 里没有叫 {profile} 的 profile")
+    brand = row.get("brand") if row.get("brand") in LARK_BRANDS else "feishu"
+    data = run_lark(["mail", "user_mailboxes", "profile", "--params", json.dumps({"user_mailbox_id": "me"})],
+                    profile, timeout=30)
+    email = str((data or {}).get("primary_email_address") or "").strip().lower()
+    if not EMAIL_RE.match(email):
+        # 记下来，界面据此在这一行给开通引导，不只是弹一条错误
+        state = lark_state()
+        state["profiles"][profile] = {**state["profiles"].get(profile, {}), "brand": brand, "no_mailbox": True,
+                                      "checked_at": datetime.now().astimezone().isoformat(timespec="seconds")}
+        state["profiles"][profile].pop("email", None)
+        _save_lark_state(state)
+        raise WicketError(f"这个{_lark_label(brand)}账号还没有邮箱地址：需要公司管理员在管理后台给你分配邮箱，开通后再点「重新检测」")
+    taken = {a["email"] for a in lark_accounts() if a["lark_profile"] != profile}
+    if email in taken:
+        raise WicketError(f"{email} 已经通过别的 profile 接入了")
+    state = lark_state()
+    state["profiles"][profile] = {"email": email, "brand": brand, "user": str(row.get("user") or ""),  # 清掉 no_mailbox
+                                  "checked_at": datetime.now().astimezone().isoformat(timespec="seconds")}
+    _save_lark_state(state)
+    return {"ok": True, "profile": profile, "email": email, "brand": brand, "label": _lark_label(brand)}
+
+
+def lark_disconnect(profile: str) -> dict:
+    """只是让 Wicket 不再显示它，lark-cli 的登录态不动。"""
+    state = lark_state()
+    info = state["profiles"].get(_lark_profile(profile))
+    if info:
+        info["hidden"] = True
+        _save_lark_state(state)
+    return {"ok": True, "profile": profile, "hidden": True}
+
+
+def lark_visibility(profile: str, show: bool) -> dict:
+    """Change only Wicket's suggestions, leaving the CLI account and tokens alone."""
+    name = _lark_profile(profile)
+    state = lark_state()
+    profiles = state["profiles"]
+    info = profiles.get(name) or {}
+    if not show and info.get("email") and not info.get("hidden"):
+        raise WicketError("已接入的邮箱请通过邮箱列表移除")
+    if show:
+        if info.pop("dismissed", None):
+            if not info:
+                profiles.pop(name, None)
+            _save_lark_state(state)
+    elif not info.get("dismissed"):
+        profiles[name] = {**info, "dismissed": True}
+        _save_lark_state(state)
+    return {"ok": True, "profile": name, "dismissed": not show}
+
+
+def lark_login(profile: str) -> dict:
+    """发起邮箱授权：拿到授权链接就返回；后台进程等用户在浏览器里点同意，之后自己退出。"""
+    binary = lark_bin()
+    if not binary:
+        raise WicketError(f"没装飞书 / Lark 命令行：{LARK_INSTALL_HINT}")
+    data = run_lark(["auth", "login", "--scope", " ".join(LARK_MAIL_SCOPES), "--no-wait", "--json"],
+                    profile, timeout=30, user=False)
+    url, code = str((data or {}).get("verification_url") or ""), str((data or {}).get("device_code") or "")
+    if not url.startswith("https://") or not code:
+        raise WicketError("没拿到授权链接")
+    log = lark_config().parent / f"lark-login-{profile}.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as out:
+        try:
+            subprocess.Popen([binary, "auth", "login", "--device-code", code, "--profile", profile],
+                             stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             env=_agently_env(), start_new_session=True)
+        except OSError as exc:
+            raise WicketError(f"飞书 / Lark 命令行启动失败（{type(exc).__name__}）") from None
+    state = lark_state()
+    if profile in state["profiles"]:
+        state["profiles"][profile].pop("hidden", None)
+        _save_lark_state(state)
+    return {"ok": True, "profile": profile, "url": url, "expires_in": data.get("expires_in")}
+
+
+def lark_setup(brand: str) -> dict:
+    """Start the official new-app flow under a fresh name, preserving other profiles."""
+    if brand not in LARK_BRANDS:
+        raise WicketError("请选择飞书或 Lark")
+    binary = lark_bin()
+    if not binary:
+        raise WicketError(f"没装飞书 / Lark 命令行：{LARK_INSTALL_HINT}")
+    profile = f"wicket-{brand}-{uuid4().hex}"
+    domain = "larksuite.com" if brand == "lark" else "feishu.cn"
+    hosts = {f"open.{domain}", f"accounts.{domain}"}
+    with tempfile.TemporaryFile() as output:
+        try:
+            child = subprocess.Popen(
+                [binary, "config", "init", "--new", "--brand", brand, "--name", profile],
+                stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                env=_agently_env(), start_new_session=True,
+            )
+        except OSError:
+            raise WicketError("无法启动飞书 / Lark 邮箱配置") from None
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            # pread does not change the writer's shared file offset.
+            text = os.pread(output.fileno(), 65536, 0).decode(errors="replace")
+            for url in re.findall(r"^\s+(https://[^\s]+)\s*$", text, re.MULTILINE):
+                parts = urlsplit(url)
+                if parts.netloc in hosts:
+                    return {"ok": True, "profile": profile, "url": url}
+            if child.poll() is not None:
+                break
+            time.sleep(.15)
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+    raise WicketError("未能取得官方配置链接，请更新 lark-cli 或稍后重试")
+
+
+def _lark_people(items) -> str:
+    return ", ".join(str(p.get("mail_address") or "") for p in (items or [])
+                     if isinstance(p, dict) and p.get("mail_address"))
+
+
+def _lark_sender(who) -> str:
+    if isinstance(who, str):
+        return who
+    who = who or {}
+    name, addr = str(who.get("name") or "").strip(), str(who.get("mail_address") or "").strip()
+    return f"{name} <{addr}>" if name and addr else (addr or name)
+
+
+def _lark_folder(folder: str) -> str:
+    return LARK_FOLDERS.get((folder or "INBOX").lower(), folder or "INBOX")
+
+
+def lark_list(acc: dict, folder: str = "INBOX", limit: int = 20,
+              query: str | None = None, scope: str = "subject", unread: bool = False) -> list[dict]:
+    limit = max(1, min(limit, 400))
+    flt: dict = {"folder_id": _lark_folder(folder)}
+    args = ["mail", "+triage", "--format", "json", "--max", str(limit)]
+    if query and scope == "sender":
+        flt["from"] = [query]
+    elif query and scope == "subject":
+        flt["subject"] = query
+    elif query:
+        args += ["--query", query[:50]]
+    if unread:
+        flt["is_unread"] = True
+    args += ["--filter", json.dumps(flt, ensure_ascii=False)]
+    data = run_lark(args, acc["lark_profile"], timeout=90)
+    items = [i for i in ((data or {}).get("messages") or []) if isinstance(i, dict)]
+    rows = []
+    for n, i in enumerate(items[:limit]):
+        labels = i.get("labels") or ""
+        labels = labels if isinstance(labels, list) else [x.strip() for x in str(labels).split(",")]
+        rows.append({
+            "index": n, "uid": str(i.get("message_id") or ""), "date": _iso_date(str(i.get("date") or "")),
+            "sender": _lark_sender(i.get("from")), "subject": str(i.get("subject") or ""),
+            "read": "UNREAD" not in labels, "body": "", "to": "", "alias": "",
+            "folder": folder, "account": acc["key"], "channel": "lark",
+        })
+    return rows
+
+
+def lark_read(acc: dict, uid: str, folder: str = "INBOX") -> dict:
+    if not uid:
+        raise WicketError("请给 --uid（飞书 / Lark 邮件号）")
+    data = run_lark(["mail", "+message", "--message-id", str(uid)], acc["lark_profile"], timeout=60) or {}
+    body_html = str(data.get("body_html") or "")
+    text = str(data.get("body_plain_text") or "") or (html_to_text(body_html) if body_html else "")
+    return {"account": acc["key"], "channel": "lark", "uid": str(uid), "folder": folder,
+            "attachments": wicket_attachments.lark_files(data),
+            "subject": str(data.get("subject") or ""), "sender": _lark_sender(data.get("head_from")),
+            "to": _lark_people(data.get("to")), "cc": _lark_people(data.get("cc")),
+            "date": _iso_date(str(data.get("date") or data.get("date_formatted") or "")), "body": text, "html": body_html,
+            "codes": extract_codes(text), "alias": ""}
+
+
+def save_lark_attachment(acc: dict, mail: dict, attachment_id: str, *, directory=None) -> str:
+    item = next((a for a in mail["attachments"] if a["id"] == attachment_id), None)
+    if not item:
+        raise WicketError("找不到附件，请重新打开邮件")
+    data = run_lark(["mail", "user_mailbox.message.attachments", "download_url",
+                     "--user-mailbox-id", "me", "--message-id", mail["uid"],
+                     "--attachment-ids", attachment_id], acc["lark_profile"]) or {}
+    url = next((v.get("download_url") for v in data.get("download_urls") or []
+                if v.get("attachment_id") == attachment_id), "")
+    if not url or urlsplit(url).scheme != "https":
+        raise WicketError("未获取到附件下载链接，请重试")
+    try:
+        with urlopen(url, timeout=45) as response:
+            return wicket_attachments.save_stream(WicketError, item["filename"], response,
+                                                   response.headers.get("Content-Length"), directory=directory)
+    except OSError:
+        raise WicketError("附件下载失败，请检查网络后重试") from None
+
+
+def lark_stats(acc: dict, folder: str = "INBOX") -> dict:
+    rows = lark_list(acc, folder, 100, unread=True)
+    return {"account": acc["key"], "channel": "lark", "folder": folder, "total": None,
+            "unread": len(rows), "unread_capped": len(rows) >= 100}
+
+
+def lark_mark(acc: dict, uid: str, read: bool) -> dict:
+    flag = "--remove-label-ids" if read else "--add-label-ids"
+    run_lark(["mail", "+message-modify", "--message-ids", str(uid), flag, "UNREAD"], acc["lark_profile"], timeout=60)
+    return {"ok": True, "already": False, "read": read}
+
+
+def lark_send(acc: dict, to: str, cc: str | None, subject: str, body: str) -> None:
+    args = ["mail", "+send", "--subject", subject, "--body", render_mail_html(body), "--confirm-send"]
+    for addr in [a.strip() for a in re.split(r"[,;]", to) if a.strip()]:
+        args += ["--to", addr]
+    for addr in [a.strip() for a in re.split(r"[,;]", cc or "") if a.strip()]:
+        args += ["--cc", addr]
+    data = run_lark(args, acc["lark_profile"], timeout=120) or {}
+    if data.get("automation_send_disable_reason"):
+        raise WicketError(f"邮箱设置拦下了这封信：{data['automation_send_disable_reason']}")
+    if not data.get("message_id"):
+        raise WicketError(f"{acc['display']}没有把这封信发出去，请稍后重试")
+
+
+class _TextExtractor(HTMLParser):
+    """HTML 邮件转纯文本：去掉 script/style，块级标签换行。"""
+    BLOCK = {"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "table", "section"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style", "head"):
+            self.skip += 1
+        elif tag in self.BLOCK:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "head") and self.skip:
+            self.skip -= 1
+        elif tag in self.BLOCK:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts.append(data)
+
+
+
+# ---------- 发信排版：正文按 Markdown 排成 HTML 邮件，同时保留纯文本一份 ----------
+#
+# 只认邮件里常见、写错也不会出大事的那几种写法：标题、加粗、斜体、行内代码、代码块、列表、引用、链接、分隔线、简单表格。
+# 单个换行保留成换行（邮件习惯），不像标准 Markdown 那样合并成一段。所有文字先转义，链接只放行 http / https / mailto。
+
+_MD_STYLE = {
+    "body": "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;"
+            "font-size:15px;line-height:1.6;color:#1f2328;",
+    "p": "margin:0 0 12px;",
+    "h1": "font-size:22px;line-height:1.3;margin:20px 0 10px;",
+    "h2": "font-size:19px;line-height:1.3;margin:18px 0 8px;",
+    "h3": "font-size:16px;line-height:1.35;margin:16px 0 6px;",
+    "ul": "margin:0 0 12px;padding-left:24px;",
+    "ol": "margin:0 0 12px;padding-left:24px;",
+    "li": "margin:2px 0;",
+    "blockquote": "margin:0 0 12px;padding:2px 0 2px 12px;border-left:3px solid #d0d7de;color:#57606a;",
+    "pre": "margin:0 0 12px;padding:10px 12px;background:#f6f8fa;border-radius:6px;overflow-x:auto;"
+           "font-family:SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;line-height:1.45;white-space:pre-wrap;",
+    "code": "padding:1px 4px;background:#f0f2f4;border-radius:4px;font-family:SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;",
+    "hr": "border:0;border-top:1px solid #d0d7de;margin:16px 0;",
+    "table": "border-collapse:collapse;margin:0 0 12px;",
+    "th": "border:1px solid #d0d7de;padding:4px 10px;background:#f6f8fa;text-align:left;",
+    "td": "border:1px solid #d0d7de;padding:4px 10px;",
+    "a": "color:#0969da;",
+}
+
+
+def _tag(name: str, inner: str, **attrs) -> str:
+    extra = "".join(f' {k}="{html.escape(v, quote=True)}"' for k, v in attrs.items())
+    return f'<{name} style="{_MD_STYLE[name]}"{extra}>{inner}</{name}>'
+
+
+_MD_LINK_RE = re.compile(r"\[([^\]\n]+)\]\(\s*(<[^>\n]+>|[^)\s]+)\s*\)")
+_MD_URL_RE = re.compile(r"(?<![\w\"'=/])((?:https?://|mailto:)[^\s<>\"'）)，。、；]+[^\s<>\"'）)，。、；.,;:!?])")
+_SAFE_URL_RE = re.compile(r"^(https?://|mailto:)", re.I)
+
+
+def _md_inline(text: str) -> str:
+    """一行里的行内格式。先把代码和链接抠出来占位，转义剩下的文字，再换回去，免得互相干扰。"""
+    slots: list[str] = []
+
+    def keep(markup: str) -> str:
+        slots.append(markup)
+        return f"\x00{len(slots) - 1}\x00"
+
+    text = re.sub(r"`([^`\n]+)`", lambda m: keep(_tag("code", html.escape(m.group(1)))), text)
+
+    def link(m: re.Match) -> str:
+        label, url = m.group(1), m.group(2).strip("<>")
+        if not _SAFE_URL_RE.match(url):
+            return m.group(0)
+        return keep(_tag("a", _md_emphasis(html.escape(label)), href=url))
+
+    text = _MD_LINK_RE.sub(link, text)
+    text = _MD_URL_RE.sub(lambda m: keep(_tag("a", html.escape(m.group(1)), href=m.group(1))), text)
+    text = _md_emphasis(html.escape(text))
+    return re.sub(r"\x00(\d+)\x00", lambda m: slots[int(m.group(1))], text)
+
+
+def _md_emphasis(escaped: str) -> str:
+    escaped = re.sub(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(r"__(?=\S)(.+?)(?<=\S)__", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(r"(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])", r"<em>\1</em>", escaped)
+    escaped = re.sub(r"~~(?=\S)(.+?)(?<=\S)~~", r"<del>\1</del>", escaped)
+    return escaped
+
+
+_MD_LIST_RE = re.compile(r"^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$")
+_MD_TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
+
+
+def _md_cells(line: str) -> list[str]:
+    line = line.strip()
+    if line.startswith("|"):
+        line = line[1:]
+    if line.endswith("|"):
+        line = line[:-1]
+    return [c.strip() for c in line.split("|")]
+
+
+def _md_blocks(lines: list[str]) -> str:
+    out: list[str] = []
+    i = 0
+    para: list[str] = []
+
+    def flush() -> None:
+        if para:
+            out.append(_tag("p", "<br>".join(_md_inline(x) for x in para)))
+            para.clear()
+
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        if not stripped:
+            flush()
+            i += 1
+            continue
+        fence = re.match(r"^\s*(```|~~~)", line)
+        if fence:
+            flush()
+            mark, code = fence.group(1), []
+            i += 1
+            while i < len(lines) and not lines[i].strip().startswith(mark):
+                code.append(lines[i])
+                i += 1
+            i += 1
+            out.append(_tag("pre", html.escape("\n".join(code))))
+            continue
+        head = re.match(r"^(#{1,6})\s+(.*?)\s*#*\s*$", stripped)
+        if head:
+            flush()
+            level = min(len(head.group(1)), 3)
+            out.append(_tag(f"h{level}", _md_inline(head.group(2))))
+            i += 1
+            continue
+        if re.match(r"^(\*\s*){3,}$|^(-\s*){3,}$|^(_\s*){3,}$", stripped):
+            flush()
+            out.append(f'<hr style="{_MD_STYLE["hr"]}">')
+            i += 1
+            continue
+        if stripped.startswith(">"):
+            flush()
+            quoted = []
+            while i < len(lines) and lines[i].strip().startswith(">"):
+                quoted.append(re.sub(r"^\s*>\s?", "", lines[i]))
+                i += 1
+            out.append(_tag("blockquote", _md_blocks(quoted) or "&nbsp;"))
+            continue
+        if "|" in stripped and i + 1 < len(lines) and _MD_TABLE_SEP_RE.match(lines[i + 1]):
+            flush()
+            header = _md_cells(stripped)
+            rows = []
+            i += 2
+            while i < len(lines) and "|" in lines[i] and lines[i].strip():
+                rows.append(_md_cells(lines[i]))
+                i += 1
+            thead = "<tr>" + "".join(_tag("th", _md_inline(c)) for c in header) + "</tr>"
+            tbody = "".join("<tr>" + "".join(_tag("td", _md_inline(c)) for c in r) + "</tr>" for r in rows)
+            out.append(_tag("table", thead + tbody))
+            continue
+        item = _MD_LIST_RE.match(line)
+        if item:
+            flush()
+            ordered = item.group(2)[0].isdigit()
+            items: list[str] = []
+            while i < len(lines):
+                m = _MD_LIST_RE.match(lines[i])
+                if m and m.group(2)[0].isdigit() == ordered:
+                    items.append(m.group(3))
+                elif lines[i].strip() and lines[i].startswith((" ", "\t")) and items:
+                    items[-1] += "\n" + lines[i].strip()  # 列表项的续行
+                else:
+                    break
+                i += 1
+            inner = "".join(_tag("li", "<br>".join(_md_inline(x) for x in it.split("\n"))) for it in items)
+            start = item.group(2)[:-1]
+            out.append(_tag("ol", inner, start=start) if ordered and start != "1" else _tag("ol" if ordered else "ul", inner))
+            continue
+        para.append(stripped if not line.endswith("  ") else stripped)
+        i += 1
+    flush()
+    return "".join(out)
+
+
+# 收件人开着深色模式时（Apple Mail、iOS 邮件等认 <style> 的客户端）换成深色；不认的客户端照样是浅色。
+# generator 标记让 Wicket 自己的阅读区知道这封信没有特别设计过，可以跟着色板走。
+_MD_DARK = ("@media (prefers-color-scheme: dark){"
+            "body,body *{color:#e6e8eb !important;background-color:transparent !important;border-color:#3d444d !important}"
+            "a,a *{color:#6cb6ff !important}blockquote,blockquote *{color:#9198a1 !important}"
+            "pre,code,th{background-color:#262b31 !important}}")
+
+
+def render_mail_html(body: str) -> str:
+    """把正文排成一封 HTML 邮件（样式写在元素上，邮件客户端大多不认 <style>）。"""
+    lines = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    inner = _md_blocks(lines)
+    return ('<!DOCTYPE html><html><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<meta name="generator" content="Wicket">'
+            '<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">'
+            f'<style>{_MD_DARK}</style></head>'
+            f'<body style="margin:0;padding:0;"><div style="{_MD_STYLE["body"]}">{inner}</div></body></html>')
+
+
+def html_to_text(markup: str) -> str:
+    parser = _TextExtractor()
+    try:
+        parser.feed(markup)
+        parser.close()
+    except Exception:
+        return re.sub(r"<[^>]+>", " ", markup)
+    text = "".join(parser.parts)
+    text = re.sub(r"[ \t\r\f\v]+", " ", text)
+    return re.sub(r"\n\s*\n+", "\n\n", text).strip()
+
+
+def _part_text(part) -> str:
+    try:
+        return part.get_content()
+    except (LookupError, UnicodeDecodeError, KeyError):
+        payload = part.get_payload(decode=True) or b""
+        for charset in (part.get_content_charset(), "gb18030", "utf-8"):
+            if not charset:
+                continue
+            try:
+                return payload.decode(charset)
+            except (LookupError, UnicodeDecodeError):
+                continue
+        return payload.decode("utf-8", "replace")
+
+
+def message_bodies(msg) -> tuple[str, str]:
+    """取纯文本和 HTML 正文（跳过附件）。"""
+    text, markup = "", ""
+    parts = msg.walk() if msg.is_multipart() else [msg]
+    for part in parts:
+        if part.is_multipart() or part.get_content_disposition() == "attachment":
+            continue
+        ctype = part.get_content_type()
+        if ctype == "text/plain" and not text:
+            text = _part_text(part)
+        elif ctype == "text/html" and not markup:
+            markup = _part_text(part)
+    if not text and markup:
+        text = html_to_text(markup)
+    return text.strip(), markup
+
+
+def imap_read(acc: dict, uid: str, folder: str = "INBOX") -> dict:
+    key = (acc["key"], folder, str(uid))
+    if _IN_SERVER and key in _READ_CACHE:  # 同一个 UID 的信内容不会变，读过的直接给
+        _READ_CACHE.move_to_end(key)
+        return dict(_READ_CACHE[key])
+    out = _imap_read(acc, uid, folder)
+    if _IN_SERVER:
+        _READ_CACHE[key] = dict(out)
+        while len(_READ_CACHE) > 100:
+            _READ_CACHE.popitem(last=False)
+    return out
+
+
+def _imap_read(acc: dict, uid: str, folder: str = "INBOX") -> dict:
+    with ImapSession(acc) as conn:
+        imap_select(conn, folder)
+        typ, data = conn.uid("FETCH", str(uid), "(UID FLAGS BODY.PEEK[])")
+    if typ != "OK":
+        raise WicketError(f"读取邮件失败：{_imap_text(data)}")
+    raw = next((item[1] for item in data or [] if isinstance(item, tuple)), None)
+    if not raw:
+        raise WicketError(f"在 {folder} 里找不到 uid={uid} 的邮件")
+    msg = email_lib.message_from_bytes(raw, policy=email_policy.default)
+    text, markup = message_bodies(msg)
+    return {
+        "attachments": wicket_attachments.imap_attachments(msg),
+        "account": acc["key"],
+        "channel": "imap",
+        "uid": str(uid),
+        "folder": folder,
+        "subject": _decode_header(msg.get("Subject")),
+        "sender": _decode_header(msg.get("From")),
+        "to": _decode_header(msg.get("To")),
+        "cc": _decode_header(msg.get("Cc")),
+        "date": _iso_date(str(msg.get("Date", ""))),
+        "body": text,
+        "html": markup,
+        "codes": extract_codes(text),
+        "alias": alias_of(header_addresses(msg.get("To"), msg.get("Cc")), load_aliases(acc["key"])),
+    }
+
+
+def imap_uid_at(acc: dict, index: int, folder: str = "INBOX") -> str:
+    """把列表序号（0 = 最新）换成 UID，兼容按 --id 操作的老用法。"""
+    rows = imap_list(acc, folder, index + 1)
+    if index >= len(rows):
+        raise WicketError(f"序号 {index} 超出范围（{folder} 里只有 {len(rows)} 封）")
+    return rows[index]["uid"]
+
+
+def imap_mark(acc: dict, uid: str, read: bool, folder: str = "INBOX") -> dict:
+    with ImapSession(acc) as conn:
+        imap_select(conn, folder, readonly=False)
+        typ, data = conn.uid("STORE", str(uid), "+FLAGS" if read else "-FLAGS", "(\\Seen)")
+    if typ != "OK":
+        raise WicketError(f"标记失败：{_imap_text(data)}")
+    for (key, box, _limit), hit in _LIST_CACHE.items():  # 常驻服务里缓存的列表跟着改，别把旧状态给回去
+        if key == acc["key"] and box == folder:
+            for r in hit["rows"]:
+                if r.get("uid") == str(uid):
+                    r["read"] = read
+    return {"ok": True, "already": False, "read": read}
+
+
+def imap_stats(acc: dict, folder: str = "INBOX") -> dict:
+    with ImapSession(acc) as conn:
+        typ, data = conn.status(_imap_quote(utf7_encode(folder)), "(MESSAGES UNSEEN)")
+    if typ != "OK":
+        raise WicketError(f"读取统计失败：{_imap_text(data)}")
+    text = _imap_text(data)
+    total = re.search(r"MESSAGES (\d+)", text)
+    unread = re.search(r"UNSEEN (\d+)", text)
+    return {
+        "account": acc["key"], "channel": "imap", "folder": folder,
+        "total": int(total.group(1)) if total else None,
+        "unread": int(unread.group(1)) if unread else None,
+    }
+
+
+_LIST_RE = re.compile(r'\((?P<flags>[^)]*)\) (?P<sep>"[^"]*"|NIL) (?P<name>.+)$')
+
+
+def imap_folders(acc: dict) -> list[str]:
+    with ImapSession(acc) as conn:
+        typ, data = conn.list()
+    if typ != "OK":
+        raise WicketError(f"列文件夹失败：{_imap_text(data)}")
+    names = []
+    for item in data or []:
+        line = item.decode("utf-8", "replace") if isinstance(item, bytes) else ""
+        match = _LIST_RE.match(line)
+        if not match or "\\Noselect" in match.group("flags"):
+            continue
+        names.append(utf7_decode(match.group("name").strip().strip('"')))
+    return names
+
+
+def imap_codes(acc: dict, query, limit: int, folder: str = "INBOX") -> list[dict]:
+    if isinstance(query, (list, tuple)):  # 默认关键词：服务器按子串搜，再按整词筛掉误命中
+        rows = [r for r in imap_list(acc, folder, max(limit * 3, 15), query, "subject")
+                if subject_has_code_keyword(r["subject"])][:max(1, limit)]
+    else:
+        rows = imap_list(acc, folder, limit, query, "subject")
+    items = []
+    for row in rows:
+        mail = imap_read(acc, row["uid"], folder)
+        items.append({
+            "account": acc["key"], "uid": row["uid"], "date": row["date"],
+            "sender": row["sender"], "subject": row["subject"], "codes": mail["codes"],
+        })
+    return items
+
+
+def imap_send(acc: dict, message: EmailMessage) -> None:
+    """用账号自己的 SMTP 和同一份 kyvault 凭据发信。"""
+    password = read_secret(acc["secret"])
+    host, port = acc["smtp_host"], acc["smtp_port"]
+    if not host:
+        raise WicketError(f"{acc['email']} 没有配置 smtp_host")
+    context = ssl.create_default_context()
+    try:
+        if port == 465:
+            with smtplib.SMTP_SSL(host, port, timeout=180, context=context) as smtp:
+                smtp.login(acc["email"], password)
+                refused = smtp.send_message(message)
+        else:
+            with smtplib.SMTP(host, port, timeout=180) as smtp:
+                smtp.starttls(context=context)
+                smtp.login(acc["email"], password)
+                refused = smtp.send_message(message)
+    except (OSError, smtplib.SMTPException) as exc:
+        raise WicketError(f"SMTP 发信失败（{type(exc).__name__}）") from None
+    if refused:
+        raise WicketError("部分收件人被拒收，请核实投递结果后再重试")
+
+
+def collect_accounts(*, allow_partial: bool = False, local_only: bool = False) -> list[dict]:
+    """合并 IMAP、Apple Mail 与 Chrome 三侧的账号，标出读信通道。
+
+    同一个邮箱同时出现在多处时，IMAP 优先（直连最快，也能写）。
+    WICKET_CHANNELS 可只开部分通道（见 enabled_channels）。
+    """
+    channels = enabled_channels()
+    accounts: list[dict] = []
+    if "imap" in channels:
+        for cfg in load_imap_config():
+            accounts.append({
+                "key": cfg["email"],
+                "email": cfg["email"],
+                "display": cfg["display"],
+                "kind": "imap",
+                "provider": cfg["provider"],
+                "gmail": is_gmail(cfg["email"]),
+                "enabled": True,
+                "server": cfg["imap_host"],
+                "port": cfg["imap_port"],
+                "folders": [],
+                "channel": "imap",
+                "chrome_profile": None,
+                **{k: cfg[k] for k in ("secret", "imap_host", "imap_port", "smtp_host", "smtp_port",
+                                       "imap_id", "server_search")},
+            })
+    covered = {a["email"] for a in accounts}
+    if "mail" in channels and not local_only:
+        try:
+            apple = apple_accounts()
+        except (WicketError, subprocess.TimeoutExpired) as exc:
+            if not allow_partial:
+                raise
+            print(f"警告：Apple Mail 账户枚举不可用，继续列出其他账号：{exc}", file=sys.stderr)
+            apple = []
+        for acc in apple:
+            email = acc.get("user") or acc.get("name") or ""
+            if email and email in covered:
+                continue
+            accounts.append({
+                "key": email or acc["name"],
+                "email": email,
+                "display": acc["name"],
+                "kind": "apple-mail",
+                "provider": provider_of(email) if email else None,
+                "gmail": is_gmail(email),
+                "enabled": acc.get("enabled", True),
+                "server": acc.get("server"),
+                "port": acc.get("port"),
+                "folders": acc.get("folders", []),
+                "channel": "mail",
+                "chrome_profile": None,
+            })
+    if "lark" in channels:
+        for lark in lark_accounts():
+            if lark["email"] not in {a["email"] for a in accounts}:
+                accounts.append(lark)
+    if "web" in channels:
+        for acc in chrome_accounts():
+            email = acc["email"]
+            existing = next((a for a in accounts if a["email"] == email), None)
+            if existing:
+                existing["chrome_profile"] = acc["profile"]
+                continue
+            accounts.append({
+                "key": email,
+                "email": email,
+                "display": acc.get("name") or email,
+                "kind": "chrome-only",
+                "provider": provider_of(email),
+                "gmail": is_gmail(email),
+                "enabled": True,
+                "server": None,
+                "port": None,
+                "folders": [],
+                "channel": "web",
+                "chrome_profile": acc["profile"],
+            })
+    if "agently" in channels:
+        agent = agently_account(local_only=local_only)
+        if agent and agent["email"] not in {a["email"] for a in accounts}:
+            accounts.append(agent)
+    return accounts
+
+
+def collect_imap_only() -> list[dict]:
+    """只取 IMAP 账号（发信时找发件账号用，不去枚举 Apple Mail / Chrome）。"""
+    saved = os.environ.get("WICKET_CHANNELS")
+    os.environ["WICKET_CHANNELS"] = "imap"
+    try:
+        return collect_accounts()
+    finally:
+        if saved is None:
+            os.environ.pop("WICKET_CHANNELS", None)
+        else:
+            os.environ["WICKET_CHANNELS"] = saved
+
+
+# ---------- 绑定邮箱（桌面端「添加邮箱」） ----------
+
+PROVIDER_GUIDES = [
+    {"id": "gmail", "label": "Gmail", "domains": ["gmail.com", "googlemail.com"],
+     "password_label": "应用专用密码", "help_url": "https://myaccount.google.com/apppasswords",
+     "steps": ["先在 Google 账号「安全性」里开启两步验证",
+               "打开「应用专用密码」页面，随便起个名字（比如 Wicket），点「创建」",
+               "把生成的 16 位密码粘到这里（中间的空格不用删）"],
+     "hint": "Gmail 要用应用专用密码，不是登录密码；没开两步验证就创建不了。密码被撤销后要重新生成。"},
+    {"id": "163", "label": "163 邮箱", "domains": ["163.com"],
+     "password_label": "客户端授权码", "help_url": "https://mail.163.com",
+     "steps": ["网页登录 163 邮箱，进「设置」→「POP3/SMTP/IMAP」",
+               "开启「IMAP/SMTP 服务」，按提示用手机验证",
+               "把页面给出的授权码粘到这里（只显示一次）"],
+     "hint": "163 要用客户端授权码，不是登录密码，并且要先开启 IMAP/SMTP 服务。"},
+    {"id": "126", "label": "126 邮箱", "domains": ["126.com"],
+     "password_label": "客户端授权码", "help_url": "https://mail.126.com",
+     "steps": ["网页登录 126 邮箱，进「设置」→「POP3/SMTP/IMAP」",
+               "开启「IMAP/SMTP 服务」，按提示用手机验证",
+               "把页面给出的授权码粘到这里（只显示一次）"],
+     "hint": "126 要用客户端授权码，不是登录密码，并且要先开启 IMAP/SMTP 服务。"},
+    {"id": "qq", "label": "QQ 邮箱", "domains": ["qq.com", "foxmail.com"],
+     "password_label": "授权码", "help_url": "https://mail.qq.com",
+     "steps": ["网页登录 QQ 邮箱，进「设置」→「账号」",
+               "找到「POP3/IMAP/SMTP 服务」，开启 IMAP/SMTP，按提示验证",
+               "把生成的授权码粘到这里"],
+     "hint": "QQ 邮箱要用授权码，不是 QQ 密码，并且要先开启 IMAP/SMTP 服务。"},
+]
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _guide(provider: str | None) -> dict:
+    return next((g for g in PROVIDER_GUIDES if g["id"] == provider), {})
+
+
+def _load_raw_config() -> dict:
+    if not IMAP_CONFIG.exists():
+        return {"accounts": []}
+    try:
+        data = json.loads(IMAP_CONFIG.read_text(encoding="utf-8"))
+    except ValueError:
+        raise WicketError(f"IMAP 配置不是合法 JSON：{IMAP_CONFIG}") from None
+    if isinstance(data, list):
+        data = {"accounts": data}
+    data.setdefault("accounts", [])
+    return data
+
+
+def _save_raw_config(data: dict) -> None:
+    IMAP_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    tmp = IMAP_CONFIG.with_name(IMAP_CONFIG.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+    os.replace(tmp, IMAP_CONFIG)
+
+
+def _imap_account(address: str, provider: str) -> dict:
+    preset = PROVIDERS[provider]
+    return {"email": address, "provider": provider, "secret": "",
+            "imap_host": preset["imap"][0], "imap_port": preset["imap"][1],
+            "imap_id": preset.get("imap_id", False)}
+
+
+def verify_login(acc: dict, password: str | None = None) -> None:
+    """真登录一次再退出。失败时把服务商的提示拼上，告诉用户该去哪弄对的密码。"""
+    try:
+        with ImapSession(acc, password) as conn:
+            imap_select(conn, "INBOX")
+    except WicketError as exc:
+        hint = _guide(acc.get("provider")).get("hint")
+        raise WicketError(f"{exc}。{hint}" if hint and "登录失败" in str(exc) else str(exc)) from None
+
+
+
+MAILMASTER_DATA = Path.home() / "Library/Containers/com.netease.macmail/Data/Library/Application Support/data"
+
+
+def discover_local_accounts() -> list[dict]:
+    """找本机其他邮件 App 里登录过的邮箱地址，方便一键填进「添加邮箱」。
+
+    只看目录名（网易邮箱大师按「邮箱_编号」建目录），不读任何邮件和密码：
+    别的 App 的密码加密存在它自己那里，而且 IMAP 要的是授权码，不是登录密码。
+    """
+    found: dict[str, dict] = {}
+    try:
+        names = [p.name for p in MAILMASTER_DATA.iterdir() if p.is_dir()]
+    except OSError:
+        names = []
+    for name in names:
+        address = name.rsplit("_", 1)[0].strip().lower() if "_" in name else name.strip().lower()
+        if EMAIL_RE.match(address) and address not in found:
+            found[address] = {"email": address, "provider": provider_of(address), "source": "网易邮箱大师"}
+    bound = {(i.get("email") or "").strip().lower() for i in _load_raw_config()["accounts"]}
+    rows = [{**r, "bound": r["email"] in bound} for r in found.values()]
+    return sorted(rows, key=lambda r: (r["bound"], r["email"]))
+
+def cmd_account(args: argparse.Namespace) -> int:
+    sub = args.account_command
+    if sub == "discover":
+        print(json.dumps(discover_local_accounts(), ensure_ascii=False, indent=2))
+        return 0
+    if sub == "providers":
+        print(json.dumps([{k: v for k, v in g.items() if k != "hint"} for g in PROVIDER_GUIDES],
+                         ensure_ascii=False, indent=2))
+        return 0
+
+    if sub == "agently-status":
+        if getattr(args, "show", False):
+            state = dict(agently_state())
+            state.pop("hidden", None)
+            _save_agently_state(state)
+        print(json.dumps(agently_status(), ensure_ascii=False))
+        return 0
+    if sub == "agently-login":
+        print(json.dumps(agently_login(), ensure_ascii=False))
+        return 0
+    if sub == "agently-logout":
+        _save_agently_state({**agently_state(), "hidden": True})
+        print(json.dumps({"ok": True, "hidden": True}, ensure_ascii=False))
+        return 0
+    if sub == "lark-status":
+        print(json.dumps(lark_status(), ensure_ascii=False))
+        return 0
+    if sub == "lark-visibility":
+        print(json.dumps(lark_visibility(args.profile, args.show), ensure_ascii=False))
+        return 0
+    if sub == "lark-setup":
+        print(json.dumps(lark_setup(args.brand), ensure_ascii=False))
+        return 0
+    if sub in ("lark-login", "lark-connect", "lark-logout"):
+        fn = {"lark-login": lark_login, "lark-connect": lark_connect, "lark-logout": lark_disconnect}[sub]
+        print(json.dumps(fn(args.profile), ensure_ascii=False))
+        return 0
+
+    address = (args.email or "").strip().lower()
+    if not EMAIL_RE.match(address):
+        raise WicketError(f"邮箱地址不对：{args.email}")
+    data = _load_raw_config()
+    items = data["accounts"]
+    existing = next((i for i in items if (i.get("email") or "").strip().lower() == address), None)
+
+    if sub == "add":
+        provider = args.provider or (existing or {}).get("provider") or provider_of(address)
+        if provider not in PROVIDERS:
+            raise WicketError(f"认不出 {address} 是哪家邮箱，请用 --provider 指定（gmail / 163 / 126 / qq）")
+        password = "".join(sys.stdin.read().split())  # Gmail 应用密码显示时带空格
+        if not password:
+            raise WicketError("没收到密码（从标准输入传入）")
+        acc = _imap_account(address, provider)
+        if existing:
+            acc.update({k: existing[k] for k in ("imap_host", "imap_port", "imap_id") if k in existing})
+        verify_login(acc, password)
+        ref = keychain_ref(address)
+        keychain_write(address, password)
+        del password
+        if existing:
+            existing.update({"provider": provider, "secret": ref})
+            if args.display:
+                existing["display"] = args.display
+        else:
+            entry = {"email": address, "provider": provider, "secret": ref}
+            if args.display:
+                entry["display"] = args.display
+            items.append(entry)
+        _save_raw_config(data)
+        account = next((a for a in collect_imap_only() if a["email"].lower() == address), None)
+        print(json.dumps({"ok": True, "created": existing is None,
+                          "account": public_account(account) if account else {"email": address}},
+                         ensure_ascii=False))
+        return 0
+
+    if not existing:
+        raise WicketError(f"{address} 没有绑定")
+    if sub == "test":
+        acc = next(a for a in load_imap_config() if a["email"].lower() == address)
+        verify_login(acc)
+        print(json.dumps({"ok": True}, ensure_ascii=False))
+        return 0
+    if sub == "remove":
+        items.remove(existing)
+        _save_raw_config(data)
+        ref = existing.get("secret") or ""
+        deleted = keychain_delete(address) if ref.startswith(KEYCHAIN_PREFIX) else False
+        print(json.dumps({"ok": True, "secret": ref, "secret_deleted": deleted}, ensure_ascii=False))
+        return 0
+    if sub == "migrate":
+        ref = existing.get("secret") or ""
+        if ref.startswith(KEYCHAIN_PREFIX):
+            print(json.dumps({"ok": True, "migrated": False, "secret": ref}, ensure_ascii=False))
+            return 0
+        password = read_secret(ref)
+        acc = next(a for a in load_imap_config() if a["email"].lower() == address)
+        verify_login(acc, password)  # 旧密码本身失效就不搬，免得钥匙串里存一份坏的
+        keychain_write(address, password)
+        del password
+        existing["secret"] = keychain_ref(address)
+        _save_raw_config(data)
+        print(json.dumps({"ok": True, "migrated": True, "secret": existing["secret"], "previous": ref},
+                         ensure_ascii=False))
+        return 0
+    raise WicketError(f"未知子命令 {sub}")
+
+
+PUBLIC_ACCOUNT_FIELDS = ("key", "email", "display", "kind", "channel", "provider", "gmail", "enabled", "server", "port")
+
+
+def public_account(acc: dict) -> dict:
+    """对外输出的账号信息：去掉凭据引用和内部连接参数。"""
+    fields = {k: acc.get(k) for k in PUBLIC_ACCOUNT_FIELDS}
+    if acc.get("display_email"):
+        fields["display_email"] = acc["display_email"]
+        fields["send_as_aliases"] = acc["send_as_aliases"]
+    return fields
+
+
+def resolve_account(accounts: list[dict], wanted: str) -> dict:
+    """按邮箱全名 / 前缀 / Apple Mail 账户名定位账号；命中多个时报错让调用方写全。"""
+    if not wanted:
+        raise WicketError("必须指定 --account")
+    exact = [a for a in accounts if a["email"] == wanted or a["key"] == wanted]
+    if len(exact) == 1:
+        return exact[0]
+    if len(exact) > 1:
+        raise WicketError(f"账号 {wanted} 命中多个: {[a['key'] for a in exact]}")
+    partial = [a for a in accounts if wanted.lower() in (a["key"] or "").lower()]
+    if len(partial) == 1:
+        return partial[0]
+    if len(partial) > 1:
+        raise WicketError(f"账号 {wanted} 命中多个: {[a['key'] for a in partial]}，请写完整地址")
+    known = ", ".join(a["key"] for a in accounts)
+    raise WicketError(f"找不到账号 {wanted}。已知账号: {known}")
+
+
+def resolve_targets(accounts: list[dict], wanted: str) -> list[dict]:
+    """定位一个或多个账号。
+
+    给了 --account 就精确匹配（沿用 resolve_account 的报错口径）；
+    没给就返回所有「能读」的账号 —— 少打一个参数是这类工具最值钱的易用性。
+    """
+    if wanted:
+        return [resolve_account(accounts, wanted)]
+    readable = [a for a in accounts if a.get("channel") in ("imap", "mail", "web", "agently", "lark")]
+    if not readable:
+        raise WicketError("本机没有可读的邮箱账号")
+    return readable
+
+
+def _run_ego(script: str) -> dict:
+    """跑一段 ego-browser 脚本并解析回 JSON。
+
+    ego-browser 把脚本 console.log 的结果写到 stderr（stdout 为空），
+    两处都扫一遍，别只挑一个。
+    """
+    proc = subprocess.run(
+        ["ego-browser", "nodejs", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=int(os.environ.get("WICKET_TIMEOUT", "300")),
+    )
+    if proc.returncode != 0:
+        raise WicketError(f"ego-browser 失败: {(proc.stderr or proc.stdout).strip()[:300]}")
+    payload = None
+    for stream in (proc.stdout, proc.stderr):
+        for line in (stream or "").splitlines():
+            line = line.strip()
+            if line.startswith("{") and '"ok"' in line:
+                try:
+                    payload = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+    if payload is None:
+        raise WicketError(f"ego-browser 输出无法解析: {(proc.stdout or proc.stderr)[:300]}")
+    return payload
+
+
+WEB_ROWS_BODY = r"""
+// Gmail 列表行 / 搜索结果行的字段提取。
+// 实测两种页面的 DOM 不同：
+//   - 收件箱行：span.bqe=纯主题；带 data-legacy-thread-id 的元素可能是主题，也可能是预览
+//   - 搜索结果行：span.bqe 缺失，发件人与主题挤在同一个单元格里
+// 所以每项都要多级回退，不能只认一个选择器。
+//
+// 主题的可靠取法（实测 2026-11-28）：主题容器是 div.y6，里面的 span 就是纯主题。
+//   收件箱行：<div class="y6"><span class="bog"><span class="bqe">主题</span>
+//   搜索行：  <div class="y6"><span class="bog"><span data-legacy-thread-id="...">主题</span>
+// 用 tds[4].split(" - ")[0] 兜底是不行的 —— 主题本身含 " - " 时会被截断
+//（实测 "[YuJunZhiXue/dsh-purge] Release v1.1.92 - v1.1.92" 被截）。
+//
+// 这段是**内联**进 page.evaluate 回调的：evaluate 在 Page 上下文执行，
+// 外面定义的函数在页面里不可见（实测 ReferenceError: extractRows is not defined）。
+const out = [];
+for (const tr of document.querySelectorAll("tr.zA")) {
+  const tds = tr.querySelectorAll("td");
+  if (tds.length < 8) continue;
+  const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
+
+  // 发件人：span.zF 最准；缺失时取 td[3] 逗号前的部分
+  const zf = tr.querySelector("span.zF");
+  let sender = zf ? clean(zf.innerText) : "";
+  if (!sender) {
+    const cell3 = clean(tds[3].innerText);
+    sender = cell3.split(",")[0].trim();
+  }
+
+  // 主题：优先主题容器 div.y6，其次 span.bqe，最后退回主题单元格
+  const y6 = tr.querySelector(".y6");
+  const bqe = tr.querySelector("span.bqe");
+  let subject = "";
+  if (y6) subject = clean(y6.innerText);
+  else if (bqe) subject = clean(bqe.innerText);
+  if (!subject) subject = clean(tds[4].innerText);
+
+  const date = clean((tr.querySelector("span.xW") || tds[7]).innerText);
+  const idHost = (y6 && y6.querySelector("[data-legacy-thread-id]"))
+    || tr.querySelector("[data-legacy-thread-id]");
+  const threadId = idHost ? (idHost.getAttribute("data-legacy-thread-id") || "") : "";
+  out.push({sender, subject, date, threadId});
+}
+"""
+
+
+def _ego_signed_in_email() -> str:
+    """读出 ego-browser 当前浏览器里实际登录的 Google 邮箱。
+
+    为什么必须有这个：web 通道走的是浏览器当前会话，而不是「按账号选 Chrome profile」。
+    如果本机有第二个只在浏览器登录的账号，wicket 会**读到别人的信箱**并当成
+    是请求的那个账号 —— 静默给错数据比报错更坏。所以每次 web 读之前都要核对
+    登录身份，对不上直接报错，不返回任何内容。
+    """
+    if not shutil.which("ego-browser"):
+        raise WicketError("web 通道需要 ego-browser，未找到")
+    script = r"""
+const task = await taskSpace("wicket");
+const page = task.page("p1");
+await page.goto("https://mail.google.com/mail/u/0/#inbox", { timeout: 60000 });
+await new Promise(r => setTimeout(r, 3500));
+const email = await page.evaluate(() => {
+  const btn = document.querySelector('a[aria-label^="Googoue 账号："], a[aria-label*="账号："]');
+  const m = btn ? (btn.getAttribute("aria-label") || "").match(/([^\s(]+@[^\s)]+)/) : null;
+  if (m) return m[1];
+  // 兜底：页面里任何 mailto 链接
+  const link = document.querySelector('a[href^="mailto:"]');
+  return link ? link.getAttriboogqlrte("href").replace("mailto:", "") : "";
+});
+console.log(JSON.stringify({ok: true, email}));
+"""
+    payload = _run_ego(script)
+    return (payload.get("email") or "").strip().lower()
+
+
+def _require_web_account(account: dict) -> None:
+    """核对浏览器登录身份与请求的账号一致；不一致就报错，不返回任何信。"""
+    want = (account.get("email") or account.get("key") or "").strip().lower()
+    have = _ego_signed_in_email()
+    if not want:
+        return
+    if not have:
+        raise WicketError(
+            f"无法确认浏览器当前登录的邮箱（读到空值），已中止：{account['key']}。"
+            f"请在 ego-browser 打开的 Chrome 里切到该账号再重试。"
+        )
+    if want != have:
+        raise WicketError(
+            f"浏览器当前登录的是 {have}，不是 {want}，已中止以免读到别人的信箱。"
+            f"请在 ego-browser 的 Chrome 里切到 {want} 再重试。"
+        )
+
+
+def web_list(account: dict, limit: int) -> dict:
+    """web 通道：用 ego-browser 打开 Gmail 网页列最近邮件。
+
+    同时抓每行的 thread-id —— 它是后续 read 用 URL 直接定位到这封邮件的钥匙
+    （Gmail 的会话 URL 形如 /mail/u/0/#inbox/<thread-id>）。
+    """
+    if not shutil.which("ego-browser"):
+        raise WicketError("web 通道需要 ego-browser，未找到")
+    _require_web_account(account)
+    script = r"""
+const task = await taskSpace("wicket");
+const page = task.page("p1");
+await page.goto("https://mail.google.com/mail/u/0/#inbox", { timeout: 60000 });
+await new Promise(r => setTimeout(r, 4000));
+const rows = await page.evaluate(() => {
+ROWS_BODY
+  return out.slice(0, LIMIT);
+});
+console.log(JSON.stringify({ok: true, title: await page.evaluate(() => document.title), rows}));
+"""
+    script = script.replace("LIMIT", str(max(1, min(limit, 50))))
+    script = script.replace("ROWS_BODY", WEB_ROWS_BODY)
+    return _run_ego(script)
+
+
+def web_read(account: dict, thread_id: str) -> dict:
+    """web 通道读正文：用 thread-id 拼出会话 URL 打开，取正文纯文本。"""
+    if not thread_id:
+        raise WicketError("该行没有 thread-id，无法定位正文；先跑 wicket list 看 thread 字段")
+    if not shutil.which("ego-browser"):
+        raise WicketError("web 通道需要 ego-browser，未找到")
+    script = r"""
+const task = await taskSpace("wicket");
+const page = task.page("p1");
+await page.goto("https://mail.google.com/mail/u/0/#inbox/" + "THREAD_ID", { timeout: 60000 });
+await new Promise(r => setTimeout(r, 5000));
+const info = await page.evaluate(() => {
+  // 主题：会话头 h2 有多个（工具栏里的"搜索"也在其中），取有邮件主题的那个
+  const h2s = [...document.querySelectorAll("h2")].map(e => e.innerText.trim()).filter(Boolean);
+  const subject = h2s.find(t => t !== "搜索" && t !== "Gmail" && t.length > 3) || h2s[0] || "";
+  const bodyEl = document.querySelector(".adn.ads") || document.querySelector(".ii.gt");
+  const senderEl = document.querySelector(".gD[email]");
+  return {
+    title: document.title,
+    subject,
+    sender: senderEl ? senderEl.getAttribute("email") : "",
+    body: bodyEl ? bodyEl.innerText.replace(/\n{3,}/g, "\n\n").trim() : ""
+  };
+});
+console.log(JSON.stringify({ok: true, mail: info}));
+"""
+    script = script.replace("THREAD_ID", thread_id)
+    payload = _run_ego(script)
+    return payload.get("mail", {})
+
+
+def web_stats(account: dict) -> dict:
+    """web 通道统计：Gmail 收件箱页标题里带收件箱总数（形如「收件箱 (229) - ...」）。"""
+    if not shutil.which("ego-browser"):
+        raise WicketError("web 通道需要 ego-browser，未找到")
+    script = r"""
+const task = await taskSpace("wicket");
+const page = task.page("p1");
+await page.goto("https://mail.google.com/mail/u/0/#inbox", { timeout: 60000 });
+await new Promise(r => setTimeout(r, 4000));
+const info = await page.evaluate(() => {
+  // 页面里的收件箱 tab 文本形如「收件箱 (229)」，比标题稳
+  const tab = [...document.querySelectorAll("a, div, span")]
+    .map(e => (e.innerText || "").trim())
+    .find(t => /^收件箱\s*\((\d+)\)$/.test(t)) || "";
+  const m = tab.match(/\((\d+)\)/);
+  const title = document.title;
+  const tm = title.match(/收件箱\s*\((\d+)\)/);
+  return {inbox: m ? Number(m[1]) : (tm ? Number(tm[1]) : null), title};
+});
+console.log(JSON.stringify({ok: true, stats: info}));
+"""
+    payload = _run_ego(script)
+    return payload.get("stats", {})
+
+
+def web_codes(account: dict, query: str, limit: int) -> dict:
+    """web 通道提取验证码：网页搜主题 → 逐封读正文 → 字面提取数字。
+
+    两个已踩过的坑：
+    ① Gmail 网页搜索是**模糊**的，搜「验证码」会返回正文里含这个词的无关邮件
+       （实测搜「验证码」返回 GitLab 删除通知），所以结果必须再按**主题**过滤一次，
+       否则会把订单号、任务号当验证码报出去。
+    ② 每读一封要开一次会话页（约 5 秒），所以只读少量几封。
+    """
+    if not shutil.which("ego-browser"):
+        raise WicketError("web 通道需要 ego-browser，未找到")
+    rows = web_search(account, query, limit, "subject").get("rows", [])
+    # 主题必须真含关键词；web 搜索的模糊命中一律丢掉
+    rows = [r for r in rows if query in (r.get("subject", "") or "")]
+    items = []
+    for row in rows:
+        thread_id = row.get("threadId", "")
+        if not thread_id:
+            continue
+        mail = web_read(account, thread_id)
+        body = mail.get("body", "")
+        codes = extract_codes(body)
+        items.append({
+            "date": row.get("date", ""),
+            "subject": mail.get("subject") or row.get("subject", ""),
+            "codes": codes,
+        })
+    return {"items": items, "matched": len(rows)}
+
+
+def print_accounts(accounts: list[dict]) -> None:
+    print(c(" wicket · 邮箱管家", "accent") + c("", "dim"))
+    print(rule(92))
+    print(f" {c(pad('账号', 34), 'accent')}{c(pad('通道', 8), 'dim')}"
+          f"{c(pad('Gmail', 7), 'dim')}{c('说明', 'dim')}")
+    for acc in accounts:
+        note = ""
+        if acc["kind"] == "imap":
+            note = f"IMAP 直连 {acc['server']}，可读可写（凭据在 kyvault）"
+        elif acc["kind"] == "lark":
+            note = acc["display"]
+            if acc.get("send_as_aliases"):
+                note += " · 别名 " + ", ".join(acc["send_as_aliases"])
+        elif acc["kind"] == "apple-mail":
+            inbox = next((f["count"] for f in acc["folders"] if f["name"] == "INBOX"), None)
+            note = f"Apple Mail 已配置，收件箱 {inbox} 封"
+            if acc.get("chrome_profile"):
+                note += f"；Chrome profile {acc['chrome_profile']} 亦已登录"
+        else:
+            note = (f"仅浏览器登录（Chrome profile {acc['chrome_profile']}），"
+                    f"可列信 / 搜信 / 读正文 / 提验证码 / 标记已读")
+        gmail = "是" if acc["gmail"] else "否"
+        print(f" {pad(acc['key'], 34)}"
+              f"{c(pad(acc['channel'], 8), 'sub')}"
+              f"{c(pad(gmail, 7), 'ok' if acc['gmail'] else 'dim')}"
+              f"{c(note, 'dim')}")
+    gmail_count = len([a for a in accounts if a["gmail"]])
+    print(rule(92))
+    print(f" 合计 {c(str(len(accounts)), 'bold')} 个账号，其中 Gmail "
+          f"{c(str(gmail_count), 'bold')} 个")
+    print(c("", "dim"))
+
+
+def cmd_accounts(args: argparse.Namespace) -> int:
+    local_only = getattr(args, "local_only", False)
+    accounts = collect_accounts(allow_partial=True, local_only=local_only)
+    connected = [a for a in accounts if a["channel"] == "lark"]
+    if connected:
+        identities = _per_account(connected, lambda a: lark_addresses(a["lark_profile"], a["email"], local_only=local_only))
+        for account, identity in zip(connected, identities):
+            account.update(identity)
+    if args.json:
+        print(json.dumps([public_account(a) for a in accounts], ensure_ascii=False, indent=2))
+        return 0
+    print_accounts(accounts)
+    return 0
+
+
+def _targets(accounts: list[dict], wanted: str | None) -> list[dict]:
+    """定位目标账号；没给 --account 就返回全部可读账号。"""
+    return resolve_targets(accounts, wanted)
+
+
+def _header(acc: dict, multi: bool) -> None:
+    if multi:
+        print(f"## {acc['key']}（{acc['channel']} 通道）")
+
+
+def _each(args: argparse.Namespace, fn) -> int:
+    """遍历目标账号执行 fn；单个账号失败不打断其他账号，最后汇总失败项。"""
+    accounts = collect_accounts()
+    targets = _targets(accounts, getattr(args, "account", None))
+    multi = len(targets) > 1
+    failures = []
+    for acc in targets:
+        if multi:
+            print(f"## {acc['key']}（{acc['channel']} 通道）")
+        try:
+            fn(acc)
+        except WicketError as exc:
+            failures.append((acc["key"], str(exc)))
+    if failures:
+        print("---", file=sys.stderr)
+        for key, msg in failures:
+            print(f"失败: {key} — {msg}", file=sys.stderr)
+    return 1 if failures and len(failures) == len(targets) else 0
+
+
+def cmd_folders(args: argparse.Namespace) -> int:
+    def one(acc: dict) -> None:
+        if acc["channel"] == "imap":
+            for name in imap_folders(acc):
+                print(name)
+            return
+        if acc["kind"] != "apple-mail":
+            print("跳过：web 通道只支持列信/搜信/读正文，不支持文件夹")
+            return
+        result = run_jxa({"op": "folders", "account": acc["display"], "folder": args.folder})
+        if not result.get("ok"):
+            raise WicketError(result.get("error", "未知错误"))
+        for box in result["folders"]:
+            print(f"{box['name']:<20} {box['count']}")
+    return _each(args, one)
+
+
+def _list_one(acc: dict, args: argparse.Namespace) -> None:
+    if acc["channel"] == "imap":
+        print_message_rows(imap_list(acc, args.folder, args.limit), f"{acc['key']}（imap 通道）")
+        return
+    if acc["channel"] == "web":
+        payload = web_list(acc, args.limit)
+        print(f"# {payload.get('title', '')}")
+        for i, row in enumerate(payload.get("rows", [])):
+            print(f"[{i}] {row.get('date','')} | {row.get('sender','')} | {row.get('subject','')}"
+                  f" | thread={row.get('threadId','')}")
+        return
+    result = run_jxa({
+        "op": "list", "account": acc["display"], "folder": args.folder, "limit": args.limit,
+    })
+    if not result.get("ok"):
+        raise WicketError(result.get("error", "未知错误"))
+    for item in result["items"]:
+        print(f"[{item['index']}] {item['date'][:24]} | {item['sender'][:30]} | {item['subject']}")
+
+
+def fetch_messages(acc: dict, folder: str = "INBOX", limit: int = 20,
+                   query: str | None = None, scope: str = "subject", alias: str | None = None) -> list[dict]:
+    """取一封一封的邮件（统一的行结构）。CLI 和 TUI 都走这个函数，保证两边看到的数据一样。
+
+    行结构：{"index", "date", "sender", "subject", "read", "body", "account", "channel"}
+    web 通道拿不到 read 状态（read=None），也没有 body（body=""）—— 要正文走 fetch_body。
+    imap 通道多一个 uid（服务器上的邮件唯一号），正文同样走 fetch_body。
+    """
+    if alias and acc["channel"] != "imap":
+        raise WicketError("按转发地址筛选只支持直连（imap）的邮箱")
+    if acc["channel"] == "imap":
+        rows = imap_list(acc, folder, limit, query, scope, alias)
+        for row in rows:
+            row["body"] = ""
+        return rows
+    if acc["channel"] == "agently":
+        return agently_list(acc, folder, limit, query, scope)
+    if acc["channel"] == "lark":
+        return lark_list(acc, folder, limit, query, scope)
+    if acc["channel"] == "web":
+        if query:
+            rows = web_search(acc, query, limit, scope).get("rows", [])
+        else:
+            rows = web_list(acc, limit).get("rows", [])
+        return [{
+            "index": i,
+            "date": r.get("date", ""),
+            "sender": r.get("sender", ""),
+            "subject": r.get("subject", ""),
+            "read": None,
+            "body": "",
+            "threadId": r.get("threadId", ""),
+            "account": acc["key"],
+            "channel": acc["channel"],
+        } for i, r in enumerate(rows)]
+    payload = {
+        "op": "search" if query else "list",
+        "account": acc["display"], "folder": folder,
+        "limit": limit,
+    }
+    if query:
+        payload["query"] = query
+        payload["scope"] = scope
+    result = run_jxa(payload)
+    if not result.get("ok"):
+        raise WicketError(result.get("error", "未知错误"))
+    return [{
+        "index": item["index"],
+        "date": item.get("date", ""),
+        "sender": item.get("sender", ""),
+        "subject": item.get("subject", ""),
+        "read": item.get("read"),
+        "body": item.get("content", ""),
+        "account": acc["key"],
+        "channel": acc["channel"],
+    } for item in result.get("items", [])]
+
+
+def fetch_body(acc: dict, row: dict) -> str:
+    """取一封邮件的正文。mail 通道直接用行里的 body；web 通道要再开一次会话页；imap 按 uid 取。"""
+    if acc["channel"] == "imap":
+        return imap_read(acc, row["uid"], row.get("folder") or "INBOX")["body"]
+    if acc["channel"] == "agently":
+        return agently_read(acc, row["uid"], row.get("folder") or "INBOX")["body"]
+    if acc["channel"] == "lark":
+        return lark_read(acc, row["uid"], row.get("folder") or "INBOX")["body"]
+    if acc["channel"] == "web":
+        return web_read(acc, row.get("threadId", "")).get("body", "")
+    return row.get("body", "")
+
+
+def print_message_rows(rows: list[dict], header: str = "") -> None:
+    """邮件列表的统一样式（CLI 与 TUI 共用同一套行结构）。
+
+    两行布局：主题一行，发件人+时间一行 —— 主题长度差异大，压成一行会被截得没法看。
+    """
+    if header:
+        print(c(header, "sub"))
+        print(rule(88))
+    for m in rows:
+        mark, color = read_mark(m.get("read"))
+        subject = truncate(m.get("subject") or "(无主题)", 84)
+        print(f" {c(mark, color)} {c(subject, 'bold') if not m.get('read') else subject}")
+        meta = f"   {truncate(m.get('sender') or '', 34)}  {c(truncate(m.get('date') or '', 24), 'dim')}"
+        print(c(meta, "dim"))
+
+
+
+def account_error(acc: dict, exc: Exception) -> dict:
+    """多账号 --json 命令里单个账号失败的元素。reason=login 表示密码不对，界面据此给「更换密码」按钮。"""
+    item = {"account": acc["key"], "error": str(exc)}
+    if "登录失败" in str(exc) or str(exc) in (AGENTLY_LOGIN_EXPIRED, LARK_LOGIN_EXPIRED):
+        item["reason"] = "login"
+    return item
+
+def _per_account(targets: list[dict], fn) -> list:
+    """多个账号同时查（每个账号自己的连接），结果按账号原顺序拼回；单个失败变成 account_error。
+
+    时间主要花在连服务器、登录、选文件夹这几次网络往返上，一个个排队查会把等待叠加起来。
+    """
+    def one(acc: dict) -> list:
+        try:
+            got = fn(acc)
+            return got if isinstance(got, list) else [got]
+        except WicketError as exc:
+            return [account_error(acc, exc)]
+    if len(targets) <= 1:
+        return [x for acc in targets for x in one(acc)]
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(6, len(targets))) as pool:
+        futures = [pool.submit(contextvars.copy_context().run, one, acc) for acc in targets]
+        return [x for f in futures for x in f.result()]
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    if getattr(args, "json", False):
+        out = _per_account(list(_alias_targets(collect_accounts(), args)),
+                           lambda acc: fetch_messages(acc, args.folder, args.limit, alias=args.alias))
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    def one(acc: dict) -> None:
+        rows = fetch_messages(acc, args.folder, args.limit, alias=args.alias)
+        print_message_rows(rows, f"{acc['key']}（{acc['channel']} 通道）")
+    _alias_default_account(args)
+    return _each(args, one)
+
+
+def _alias_default_account(args: argparse.Namespace) -> None:
+    """给了 --alias 没给 --account：用这个转发地址转发到的邮箱。"""
+    if not getattr(args, "alias", None) or args.account:
+        return
+    needle = args.alias.strip().lower()
+    targets = {a["target"] for a in load_aliases() if a["address"] == needle and a.get("target")}
+    if not targets and "@" in needle:
+        zone = needle.split("@", 1)[1]
+        targets = {a["target"] for a in load_aliases() if a.get("catch_all") and a["address"] == f"*@{zone}"}
+    if len(targets) != 1:
+        raise WicketError(f"不知道 {args.alias} 转发到哪个邮箱，请加 --account" if not targets
+                          else f"{args.alias} 转发到多个邮箱，请用 --account 指定")
+    args.account = next(iter(targets))
+
+
+def _alias_targets(accounts: list[dict], args: argparse.Namespace) -> list[dict]:
+    _alias_default_account(args)
+    return _targets(accounts, args.account)
+
+
+def web_search(account: dict, query: str, limit: int, scope: str = "subject") -> dict:
+    """web 通道搜索：走 Gmail 网页自带搜索，服务端索引，比抓 DOM 快。
+
+    两个实测出来的坑（2026-11-28）：
+    ① Gmail 是 SPA，**只 goto 搜索 URL 不会重新渲染结果** —— 页面留着上一次的
+       收件箱行（实测搜一个根本不存在的词，仍返回 50 行收件箱邮件）。必须
+       goto 之后再 reload 一次，结果才是真的。
+    ② scope 映射成 Gmail 自己的算子：subject→subject:、sender→from:、
+       body→全文。默认走 subject:，因为「搜正文」会把订单号、任务号
+       一堆无关邮件也捞进来。
+    """
+    if not shutil.which("ego-browser"):
+        raise WicketError("web 通道需要 ego-browser，未找到")
+    _require_web_account(account)
+    op = {"subject": "subject:", "sender": "from:", "body": ""}.get(scope, "subject:")
+    term = (op + query).strip()
+    script = r"""
+const task = await taskSpace("wicket");
+const page = task.page("p1");
+await page.goto("https://mail.google.com/mail/u/0/#search/" + encodeURIComponent(TERM), { timeout: 60000 });
+// SPA 不重渲染，必须 reload 才能拿到搜索结果（否则是上一次的收件箱行）
+await page.reload({ timeout: 60000 });
+await new Promise(r => setTimeout(r, 5000));
+const rows = await page.evaluate(() => {
+ROWS_BODY
+  return out.slice(0, LIMIT);
+});
+console.log(JSON.stringify({ok: true, title: await page.evaluate(() => document.title), rows}));
+"""
+    script = script.replace("LIMIT", str(max(1, min(limit, 50))))
+    script = script.replace("TERM", json.dumps(term))
+    script = script.replace("ROWS_BODY", WEB_ROWS_BODY)
+    return _run_ego(script)
+
+
+def cmd_search(args: argparse.Namespace) -> int:
+    if getattr(args, "json", False):
+        out = []
+        for acc in _alias_targets(collect_accounts(), args):
+            try:
+                out.extend(fetch_messages(acc, args.folder, args.limit, args.query, args.scope, args.alias))
+            except WicketError as exc:
+                out.append(account_error(acc, exc))
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    def one(acc: dict) -> None:
+        rows = fetch_messages(acc, args.folder, args.limit, args.query, args.scope, args.alias)
+        print_message_rows(rows, f"{acc['key']}（{acc['channel']} 通道）")
+    _alias_default_account(args)
+    return _each(args, one)
+
+
+def cmd_codes(args: argparse.Namespace) -> int:
+    """在账号里找验证码邮件并提取验证码数字。"""
+    if getattr(args, "json", False):
+        out = _per_account(_targets(collect_accounts(), args.account), lambda acc: _codes_items(acc, args))
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    def one(acc: dict) -> None:
+        items = _codes_items(acc, args)
+        found = False
+        for item in items:
+            if not item.get("codes"):
+                continue
+            found = True
+            print(f"{item['date'][:25]} | {item['subject'][:50]} | 验证码: {' '.join(item['codes'])}")
+        if not found:
+            # 没找到就说没找到，不把「没提到验证码」压成 0
+            words = args.query or "、".join(CODE_SUBJECT_KEYWORDS)
+            print(f"在 {acc['key']} 的 {args.folder} 里没有找到含验证码的邮件"
+                  f"（按主题含「{words}」筛，看了 {len(items)} 封）")
+    return _each(args, one)
+
+
+def _codes_items(acc: dict, args: argparse.Namespace) -> list[dict]:
+    """三条通道统一成 [{account, uid, date, sender, subject, codes}]，只留提到验证码的。
+
+    没给 --query 时按 CODE_SUBJECT_KEYWORDS 里的中英文关键词找（命中任意一个就算）。
+    """
+    queries = [args.query] if args.query else list(CODE_SUBJECT_KEYWORDS)
+    if acc["channel"] == "imap":
+        items = imap_codes(acc, queries if len(queries) > 1 else queries[0], args.limit, args.folder)
+    elif acc["channel"] in ("agently", "lark"):
+        lister, reader = (lark_list, lark_read) if acc["channel"] == "lark" else (agently_list, agently_read)
+        items = []
+        if args.query:
+            rows = lister(acc, args.folder, args.limit, args.query, "subject")
+        else:  # 它的搜索一次只能搜一个词：取最近一批信，本地按主题挑，免得一个词联网一次
+            recent = lister(acc, args.folder, max(50, args.limit))
+            rows = [r for r in recent if subject_has_code_keyword(r["subject"])][:max(1, args.limit)]
+        for row in rows:
+            mail = reader(acc, row["uid"], args.folder)
+            items.append({"account": acc["key"], "uid": row["uid"], "date": row["date"],
+                          "sender": row["sender"], "subject": row["subject"], "codes": mail["codes"]})
+    elif acc["channel"] == "web":
+        # web 通道：网页搜主题 → 逐封读正文 → 字面提取（每封约 5 秒，量要小）
+        result = web_codes(acc, args.query or "验证码", args.limit)
+        items = [{"account": acc["key"], "uid": None, "date": i.get("date", ""),
+                  "sender": i.get("sender", ""), "subject": i.get("subject", ""),
+                  "codes": i.get("codes", [])} for i in result.get("items", [])]
+    else:
+        result = run_jxa({
+            "op": "codes", "account": acc["display"], "folder": args.folder,
+            "query": args.query or "验证码", "limit": args.limit,
+        })
+        if not result.get("ok"):
+            raise WicketError(result.get("error", "未知错误"))
+        items = [{"account": acc["key"], "uid": None, "date": i.get("date", ""),
+                  "sender": i.get("sender", ""), "subject": i.get("subject", ""),
+                  "codes": extract_codes(i.get("body", ""))} for i in result.get("items", [])]
+    return [i for i in items if i["codes"]] if getattr(args, "json", False) else items
+
+
+def _require_id(args: argparse.Namespace) -> int:
+    if getattr(args, "id", None) is None:
+        raise WicketError("请给 --uid（imap 通道）或 --id（列表序号）")
+    return args.id
+
+
+def cmd_library(args: argparse.Namespace) -> int:
+    try:
+        if args.action == "downloads":
+            result = wicket_downloads.list_downloads()
+        elif args.action == "clear":
+            ids = json.load(sys.stdin)
+            if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+                raise WicketError("请选择下载文件")
+            result = wicket_downloads.clear(ids)
+        elif args.action in ("reveal", "preview"):
+            row = next((r for r in wicket_downloads.list_downloads() if r["id"] == args.id), None)
+            if not row or Path(row["filename"]).name != row["filename"]:
+                raise WicketError("找不到下载记录")
+            file = Path.home() / "Downloads" / row["filename"]
+            if not file.is_file() or file.is_symlink():
+                raise WicketError("文件已移动或删除")
+            if args.action == "preview":
+                wicket_attachments.quicklook(WicketError, file)
+            else:
+                subprocess.run(["/usr/bin/open", "-R", str(file)], check=True)
+            result = {"ok": True}
+        else:
+            accounts = collect_accounts(allow_partial=True, local_only=True)
+            if args.action == "scan":
+                acc = next((a for a in accounts if a["key"] == args.account), None)
+                if not acc:
+                    raise WicketError("邮箱未连接")
+                result = wicket_library.scan(sys.modules[__name__], acc, args.restart)
+            else:
+                for account in accounts:
+                    if account["channel"] == "lark":
+                        account.update(lark_addresses(account["lark_profile"], account["email"], local_only=True))
+                result = wicket_library.search(accounts, sys.stdin.read(), max(0, args.offset))
+    except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
+        raise WicketError(f"附件操作失败（{type(exc).__name__}）") from None
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def cmd_read(args: argparse.Namespace) -> int:
+    acc = resolve_account(collect_accounts(), args.account)
+    if getattr(args, "attachment", None) is not None:
+        if not args.uid or acc["key"] != args.account:
+            raise WicketError("请指定邮箱、邮件和附件")
+        if getattr(args, "preview", False):
+            wicket_attachments.preview(sys.modules[__name__], acc, args.uid, args.folder, args.attachment)
+            print(json.dumps({"ok": True}))
+            return 0
+        name = wicket_attachments.download(sys.modules[__name__], acc, args.uid, args.folder,
+                                           args.attachment, args.original_name)
+        try:
+            result = wicket_downloads.register(name, acc["key"], args.uid, args.folder, args.attachment,
+                                               args.original_name or name)
+        except (ValueError, OSError, sqlite3.Error):
+            raise WicketError(f"已下载 {name}，但未能登记，需在下载文件夹中管理") from None
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
+    if acc["channel"] in ("imap", "agently", "lark"):
+        if acc["channel"] == "agently":
+            uid = args.uid or agently_list(acc, args.folder, _require_id(args) + 1)[args.id]["uid"]
+            mail = agently_read(acc, uid, args.folder)
+        elif acc["channel"] == "lark":
+            uid = args.uid or lark_list(acc, args.folder, _require_id(args) + 1)[args.id]["uid"]
+            mail = lark_read(acc, uid, args.folder)
+        else:
+            uid = args.uid or imap_uid_at(acc, _require_id(args), args.folder)
+            mail = imap_read(acc, uid, args.folder)
+        if getattr(args, "index_attachments", False) and mail.get("attachments"):
+            try:
+                with wicket_library.database() as db:
+                    wicket_library.store(db, mail)
+            except (OSError, sqlite3.Error):
+                pass
+        if args.json:
+            print(json.dumps(mail, ensure_ascii=False, indent=2))
+            return 0
+        print(f"主题: {mail['subject']}")
+        print(f"发件人: {mail['sender']}")
+        print(f"收件人: {mail['to']}")
+        print(f"时间: {mail['date']}")
+        if mail["codes"]:
+            print(f"验证码: {' '.join(mail['codes'])}")
+        print("-" * 60)
+        print(mail["body"][: args.max_chars])
+        return 0
+    if args.uid:
+        raise WicketError("--uid 只适用于 imap 通道的账号，其他通道请用 --id")
+    args.id = _require_id(args)
+    if args.json:
+        rows = fetch_messages(acc, args.folder, args.id + 1)
+        if args.id >= len(rows):
+            raise WicketError(f"序号 {args.id} 超出范围（可见 {len(rows)} 封）")
+        row = rows[args.id]
+        body = fetch_body(acc, row)
+        print(json.dumps({
+            "account": acc["key"], "channel": acc["channel"], "uid": None, "index": args.id,
+            "folder": args.folder, "subject": row.get("subject", ""), "sender": row.get("sender", ""),
+            "to": "", "cc": "", "date": row.get("date", ""), "body": body, "html": "",
+            "codes": extract_codes(body),
+        }, ensure_ascii=False, indent=2))
+        return 0
+    if acc["channel"] == "web":
+        # web 通道用 thread-id 定位：list 输出里的 thread 字段就是钥匙
+        listing = web_list(acc, max(args.id + 1, 10))
+        rows = listing.get("rows", [])
+        if args.id >= len(rows):
+            raise WicketError(f"序号 {args.id} 超出范围（web 通道可见 {len(rows)} 封）")
+        row = rows[args.id]
+        mail = web_read(acc, row.get("threadId", ""))
+        print(f"主题: {mail.get('subject') or row.get('subject','')}")
+        print(f"发件人: {mail.get('sender') or row.get('sender','')}")
+        print(f"时间: {row.get('date','')}")
+        print("-" * 60)
+        body = mail.get("body", "")
+        if not body:
+            raise WicketError("正文为空（页面结构可能变了，或该邮件是纯附件）")
+        print(body[: args.max_chars])
+        return 0
+    result = run_jxa({
+        "op": "list", "account": acc["display"], "folder": args.folder,
+        "limit": args.id + 1,
+    })
+    if not result.get("ok"):
+        raise WicketError(result.get("error", "未知错误"))
+    items = result["items"]
+    if args.id >= len(items):
+        raise WicketError(f"序号 {args.id} 超出范围（该文件夹可见 {len(items)} 封）")
+    item = items[args.id]
+    print(f"主题: {item.get('subject','')}")
+    print(f"发件人: {item.get('sender','')}")
+    print(f"时间: {item.get('date','')}")
+    print("-" * 60)
+    print(item.get("content", "")[: args.max_chars])
+    return 0
+
+
+def cmd_stats(args: argparse.Namespace) -> int:
+    if getattr(args, "json", False):
+        out = _per_account(_targets(collect_accounts(), args.account), lambda acc: _stats_item(acc, args.folder))
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    def one(acc: dict) -> None:
+        if acc["channel"] == "imap":
+            st = imap_stats(acc, args.folder)
+            print(f"账号: {acc['key']}")
+            print(f"文件夹 {args.folder} 邮件总数: {st['total']}，未读 {st['unread']}")
+            return
+        if acc["channel"] == "agently":
+            st = agently_stats(acc, args.folder)
+            print(f"账号: {acc['key']}")
+            print(f"收件箱未读 {st['unread']}{'+' if st['unread_capped'] else ''}（Agent Mail 不提供总数）")
+            return
+        if acc["channel"] == "lark":
+            st = lark_stats(acc, args.folder)
+            print(f"账号: {acc['key']}")
+            print(f"{args.folder} 未读 {st['unread']}{'+' if st['unread_capped'] else ''}（{acc['display']}不提供总数）")
+            return
+        if acc["kind"] != "apple-mail":
+            # web 通道：从 Gmail 收件箱页读收件箱总数与最新一封
+            st = web_stats(acc)
+            print(f"账号: {acc['key']}")
+            inbox = st.get("inbox")
+            print(f"文件夹 INBOX 邮件总数: {inbox if inbox is not None else '未知（页面未显示）'}")
+            if st.get("title"):
+                print(f"页面标题: {st['title']}")
+            return
+        result = run_jxa({"op": "list", "account": acc["display"],
+                          "folder": args.folder, "limit": 2})
+        if not result.get("ok"):
+            raise WicketError(result.get("error", "未知错误"))
+        items = result["items"]
+        print(f"账号: {acc['key']}")
+        print(f"文件夹 {args.folder} 邮件总数: {result.get('total', 0)}")
+        if items:
+            print(f"最新一封: {items[0]['date'][:24]} | {items[0]['subject'][:60]}")
+        for box in acc["folders"]:
+            if box["name"] in ("INBOX", "所有邮件", "垃圾邮件", "草稿", "已发邮件"):
+                print(f"  {box['name']}: {box['count']}")
+    return _each(args, one)
+
+
+def _stats_item(acc: dict, folder: str) -> dict:
+    """统一的统计结构；拿不到的数字给 None，不写成 0。"""
+    if acc["channel"] == "imap":
+        return imap_stats(acc, folder)
+    if acc["channel"] == "agently":
+        return agently_stats(acc, folder)
+    if acc["channel"] == "lark":
+        return lark_stats(acc, folder)
+    if acc["kind"] != "apple-mail":
+        st = web_stats(acc)
+        return {"account": acc["key"], "channel": acc["channel"], "folder": "INBOX",
+                "total": st.get("inbox"), "unread": None}
+    result = run_jxa({"op": "list", "account": acc["display"], "folder": folder, "limit": 1})
+    if not result.get("ok"):
+        raise WicketError(result.get("error", "未知错误"))
+    return {"account": acc["key"], "channel": acc["channel"], "folder": folder,
+            "total": result.get("total"), "unread": None}
+
+
+def web_mark(account: dict, row_index: int, read: bool) -> dict:
+    """web 通道标记已读/未读：勾选行 → 点工具栏的「标记为已读 / 标记为未读」。
+
+    实测出来的坑（2026-11-28）：
+    ① Gmail 行 class 里的 zE/yO **不能可靠区分已读未读**（实测 50 行里 zE=39、
+       侧栏未读数 225），所以别用 class 判状态 —— 改成「勾选后看哪个按钮可见」。
+    ② 勾选框是行内 `div[role=checkbox]`，用
+       `css=tr.zA div[role=checkbox] >> nth=N` 精确点第 N 行。
+    ③ 工具栏的「标记为已读 / 标记为未读」按钮**默认在 DOM 里但不可见**（外层
+       display:none，父级零尺寸）。勾选一行之后它才变成可见，这时才点得到。
+       直接点隐藏按钮会报 "element has a zero-sized bounding box"。
+    ④ **必须用 page.click（真鼠标事件）**，用 page.evaluate 里的 element.click()
+       不会触发 Gmail 的处理器（实测点了但未读数不变）。
+    ⑤ 判据用**侧栏未读数**（a[aria-label] 形如「“收件箱”中有 N 封未读邮件」），
+       比数行 class 可靠。
+    """
+    if not shutil.which("ego-browser"):
+        raise WicketError("web 通道需要 ego-browser，未找到")
+    _require_web_account(account)
+    script = r"""
+const task = await taskSpace("wicket");
+const page = task.page("p1");
+const unreadOf = () => page.evaluate(() => {
+  const a = [...document.querySelectorAll("a[aria-label]")]
+    .find(x => /收件箱.*未读邮件/.test(x.getAttribute("aria-label") || ""));
+  const m = (a ? a.getAttribute("aria-label") : "").match(/(\d+)/);
+  return m ? Number(m[1]) : -1;
+});
+
+await page.goto("https://mail.google.com/mail/u/0/#inbox", { timeout: 60000 });
+await page.waitForTimeout(6000);
+
+// 找到第 N 行（与 wicket list 的序号对齐）和它的 thread-id
+const target = await page.evaluate((n) => {
+  const rows = [...document.querySelectorAll("tr.zA")];
+  if (n < 0 || n >= rows.length) return null;
+  const h = rows[n].querySelector("[data-legacy-thread-id]");
+  return { thread: h ? h.getAttribute("data-legacy-thread-id") : "" };
+}, ROW_INDEX);
+if (!target) {
+  console.log(JSON.stringify({ok: false, error: "行号超出范围"}));
+} else {
+  const before = await unreadOf();
+  // 勾选该行（点行内 checkbox）。
+  // 注意：ego-browser 的 Page 会跨进程保持，上一次运行勾上的行可能还处于勾选态，
+  // 这时再点一次等于取消勾选 —— 所以点完必须校验 aria-checked，没勾上就再点一次。
+  const isChecked = (n) => page.evaluate((i) => {
+    const cbs = [...document.querySelectorAll("tr.zA div[role=checkbox]")];
+    const c = cbs[i];
+    return !!(c && c.getAttribute("aria-checked") === "true");
+  }, n);
+  await page.click("css=tr.zA div[role=checkbox] >> nth=" + ROW_INDEX);
+  await page.waitForTimeout(1500);
+  if (!(await isChecked(ROW_INDEX))) {
+    await page.click("css=tr.zA div[role=checkbox] >> nth=" + ROW_INDEX);
+    await page.waitForTimeout(1500);
+  }
+  const checked = await isChecked(ROW_INDEX);
+  if (!checked) {
+    console.log(JSON.stringify({ok: false, error: "勾选行失败（checkbox 没进入勾选态）"}));
+  } else {
+  const label = WANT_READ ? "标记为已读" : "标记为未读";
+  // 勾选后**只有一个**「标记为已读 / 标记为未读」按钮可见，且它就是**要执行的操作**
+  //（实测：勾选一封未读信 → 可见「标记为已读」；勾选一封已读信 → 可见「标记为未读」）。
+  const visible = await page.evaluate(() => {
+    const out = [];
+    for (const el of document.querySelectorAll("div[aria-label]")) {
+      if (!el.offsetParent) continue;
+      const l = el.getAttribute("aria-label") || "";
+      if (l === "标记为已读" || l === "标记为未读") out.push(l);
+    }
+    return out;
+  });
+  if (visible.length === 1 && visible[0] === label) {
+    const sel = "css=div[aria-label='" + label + "']";
+    await page.click(sel);
+    await page.waitForTimeout(4000);
+    await page.goto("https://mail.google.com/mail/u/0/#inbox", { timeout: 60000 });
+    await page.waitForTimeout(6000);
+    console.log(JSON.stringify({ok: true, already: false, thread: target.thread,
+                                clicked: label, visible,
+                                unreadBefore: before, unreadAfter: await unreadOf()}));
+  } else if (visible.length === 1) {
+    // 可见按钮与目标相反：这封信已经是目标状态
+    console.log(JSON.stringify({ok: true, already: true, thread: target.thread,
+                                visible, unreadBefore: before, unreadAfter: before}));
+  } else {
+    console.log(JSON.stringify({ok: false, error: "工具栏没出现标记按钮", visible}));
+  }
+  }
+}
+"""
+    script = script.replace("ROW_INDEX", str(max(0, row_index)))
+    script = script.replace("WANT_READ", "true" if read else "false")
+    return _run_ego(script)
+
+
+def mark_read(acc: dict, message_id: int | None, read: bool = True, folder: str = "INBOX",
+              uid: str | None = None) -> dict:
+    """标记某封邮件已读/未读。三条通道都支持 —— CLI、TUI 与桌面端共用这个函数。
+
+    imap 通道优先用 uid；只给序号时先换成 uid。
+    返回 {"ok", "already", "read", "unreadBefore", "unreadAfter"}
+    """
+    if acc["channel"] == "imap":
+        if not uid:
+            if message_id is None:
+                raise WicketError("请给 --uid 或 --id")
+            uid = imap_uid_at(acc, message_id, folder)
+        return imap_mark(acc, uid, read, folder)
+    if acc["channel"] == "agently":
+        raise WicketError("Agent Mail 暂不支持标记已读 / 未读")
+    if acc["channel"] == "lark":
+        if not uid:
+            if message_id is None:
+                raise WicketError("请给 --uid 或 --id")
+            uid = lark_list(acc, folder, message_id + 1)[message_id]["uid"]
+        return lark_mark(acc, uid, read)
+    if message_id is None:
+        raise WicketError("--uid 只适用于 imap 通道的账号，其他通道请用 --id")
+    if acc["kind"] != "apple-mail":
+        result = web_mark(acc, message_id, read)
+        if not result.get("ok"):
+            raise WicketError(result.get("error", "web 通道标记失败"))
+        return result
+    _require_apple_mail()
+    script = Path("/tmp/wicket-mark.jxa")
+    script.write_text(
+        r"""
+const Mail = Application('Mail');
+function run(argv) {
+  const req = JSON.parse(argv[0]);
+  const acc = Mail.accounts.byName(req.account);
+  const mb = acc.mailboxes.byName(req.folder);
+  const m = mb.messages[req.id];
+  m.readStatus = req.read;
+  return JSON.stringify({ok: true, readStatus: m.readStatus()});
+}
+""",
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        ["osascript", "-l", "JavaScript", str(script),
+         json.dumps({"account": acc["display"], "folder": folder,
+                     "id": message_id, "read": read})],
+        capture_output=True,
+        text=True,
+        timeout=int(os.environ.get("WICKET_TIMEOUT", "300")),
+    )
+    if proc.returncode != 0:
+        raise WicketError(f"标记失败: {proc.stderr.strip()}")
+    payload = json.loads(proc.stdout)
+    return {"ok": True, "already": False, "read": payload.get("readStatus")}
+
+
+def cmd_mark(args: argparse.Namespace) -> int:
+    acc = resolve_account(collect_accounts(), args.account)
+    result = mark_read(acc, args.id, args.read, args.folder, uid=args.uid)
+    if args.json:
+        print(json.dumps({"ok": True, "read": args.read}, ensure_ascii=False))
+        return 0
+    state = "已读" if args.read else "未读"
+    target = f"uid={args.uid}" if args.uid else f"第 {args.id} 封"
+    if result.get("already"):
+        print(f"{target} 本来就是{state}，无需改动"
+              f"（收件箱未读 {result.get('unreadBefore')}）")
+        return 0
+    if acc["channel"] == "imap":
+        print(f"{target} 已标记为{state}")
+        return 0
+    if acc["kind"] != "apple-mail":
+        before, after = result.get("unreadBefore"), result.get("unreadAfter")
+        print(f"{target} 已标记为{state}（收件箱未读 {before} → {after}）")
+        return 0
+    print(f"{target} 已标记为{state}（当前 readStatus={result.get('read')}）")
+    return 0
+
+
+def cmd_send(args: argparse.Namespace) -> int:
+    body = args.body
+    if args.body_file:
+        body = Path(args.body_file).read_text(encoding="utf-8")
+    if not body:
+        raise WicketError("必须提供 --body 或 --body-file")
+    imap_acc = None
+    if "imap" in enabled_channels():
+        imap_acc = next((a for a in collect_imap_only() if a["email"].lower() == args.sender.lower()), None)
+    agent_acc = None
+    if not imap_acc and "agently" in enabled_channels() and agently_bin():
+        state = agently_state()
+        if args.sender.lower() in [state.get("email", ""), *(state.get("aliases") or [])] and not state.get("hidden"):
+            agent_acc = state
+    lark_acc = None
+    if not imap_acc and not agent_acc and "lark" in enabled_channels():
+        lark_acc = next((a for a in lark_accounts() if a["email"] == args.sender.lower()), None)
+    if not args.yes:
+        if args.json:
+            print(json.dumps({"ok": True, "preview": True, "from": args.sender, "to": args.to,
+                              "cc": args.cc or "", "subject": args.subject, "body": body,
+                              "html": render_mail_html(body),
+                              "via": "imap-account" if imap_acc else ("agently" if agent_acc else ("lark" if lark_acc else "env"))}, ensure_ascii=False))
+            return 0
+        print("预览（尚未发送）：")
+        print(f"  发件: {args.sender}")
+        print(f"  收件: {args.to}" + (f"  抄送: {args.cc}" if args.cc else ""))
+        print(f"  主题: {args.subject}")
+        print(f"  正文: {body[:200]}")
+        print()
+        print("确认发送请加 --yes 重跑同一条命令。")
+        return 0
+    if imap_acc:
+        message = EmailMessage()
+        message["From"] = args.sender
+        message["To"] = args.to
+        if args.cc:
+            message["Cc"] = args.cc
+        message["Subject"] = args.subject
+        message.set_content(body)  # 纯文本一份：只认纯文本的客户端照样能读
+        message.add_alternative(render_mail_html(body), subtype="html")
+        imap_send(imap_acc, message)
+        if args.json:
+            print(json.dumps({"ok": True}, ensure_ascii=False))
+        else:
+            print("SMTP 服务器已接收邮件。")
+        return 0
+    if agent_acc:
+        agently_send(args.sender, args.to, args.cc, args.subject, body)
+        if args.json:
+            print(json.dumps({"ok": True}, ensure_ascii=False))
+        else:
+            print("Agent Mail 已接收邮件。")
+        return 0
+    if lark_acc:
+        lark_send(lark_acc, args.to, args.cc, args.subject, body)
+        if args.json:
+            print(json.dumps({"ok": True}, ensure_ascii=False))
+        else:
+            print(f"{lark_acc['display']}已发出。")
+        return 0
+    backend = os.getenv("WICKET_SEND_BACKEND")
+    if backend:
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".html") as content:
+                content.write(render_mail_html(body))
+                content.flush()
+                command = [backend, "--from", args.sender, "--to", args.to,
+                           "--subject", args.subject, "--html-file", content.name]
+                if args.cc:
+                    command.extend(["--cc", args.cc])
+                return subprocess.run(command, timeout=180).returncode
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise WicketError(f"发送程序失败（{type(exc).__name__}）") from None
+
+    host = os.getenv("WICKET_SMTP_HOST")
+    if not host:
+        raise WicketError("请设置 WICKET_SMTP_HOST")
+    try:
+        message = EmailMessage()
+        message["From"] = args.sender
+        message["To"] = args.to
+        if args.cc:
+            message["Cc"] = args.cc
+        message["Subject"] = args.subject
+        message.set_content(body)
+        message.add_alternative(render_mail_html(body), subtype="html")
+        port = int(os.getenv("WICKET_SMTP_PORT", "465"))
+        context = ssl.create_default_context()
+        with smtplib.SMTP_SSL(host, port, timeout=180, context=context) as smtp:
+            user = os.getenv("WICKET_SMTP_USER")
+            if user:
+                password = os.getenv("WICKET_SMTP_PASSWORD")
+                if not password:
+                    raise WicketError("请设置 WICKET_SMTP_PASSWORD")
+                smtp.login(user, password)
+            refused = smtp.send_message(message)
+    except (OSError, ValueError, smtplib.SMTPException) as exc:
+        raise WicketError(f"SMTP 发信失败（{type(exc).__name__}）") from None
+    if refused:
+        raise WicketError("部分收件人被拒收，请核实投递结果后再重试")
+    if args.json:
+        print(json.dumps({"ok": True}, ensure_ascii=False))
+        return 0
+    print("SMTP 服务器已接收邮件。")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="wicket",
+        description="多邮箱账号管理 CLI（--account 可省略，省略即所有账号）",
+        epilog="例：wicket search --query GitLab（搜所有账号）｜wicket codes --query 验证码",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("accounts", help="清点所有邮箱账号")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--local-only", action="store_true", help="只读本机账号和上次获取的邮箱别名，跳过联网探测和 Apple Mail")
+    p.set_defaults(func=cmd_accounts)
+
+    p = sub.add_parser("folders", help="列出某账号的文件夹")
+    p.add_argument("--account", help="省略则取第一个可读账号")
+    p.add_argument("--folder", default="INBOX")
+    p.set_defaults(func=cmd_folders)
+
+    p = sub.add_parser("list", help="列最近邮件")
+    p.add_argument("--account", help="省略则所有账号各列几条")
+    p.add_argument("--folder", default="INBOX")
+    p.add_argument("--limit", type=int, default=10)
+    p.add_argument("--json", action="store_true", help="输出 JSON（TUI / Agent 用同一份数据）")
+    p.add_argument("--alias", help="只看发给这个转发地址的信（见 wicket alias）")
+    p.set_defaults(func=cmd_list)
+
+    p = sub.add_parser("search", help="搜索邮件")
+    p.add_argument("--account", help="省略则搜所有账号")
+    p.add_argument("--query", required=True)
+    p.add_argument("--scope", choices=["subject", "sender", "body"], default="subject")
+    p.add_argument("--folder", default="INBOX")
+    p.add_argument("--limit", type=int, default=20)
+    p.add_argument("--json", action="store_true", help="输出 JSON（TUI / Agent 用同一份数据）")
+    p.add_argument("--alias", help="只搜发给这个转发地址的信")
+    p.set_defaults(func=cmd_search)
+
+    p = sub.add_parser("codes", help="找验证码邮件并提取验证码")
+    p.add_argument("--account", help="省略则所有账号")
+    p.add_argument("--query", default=None,
+                   help="主题关键词；省略则中英文都搜（验证码、校验码、verification、verify、passcode 等）")
+    p.add_argument("--folder", default="INBOX")
+    p.add_argument("--limit", type=int, default=3)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_codes)
+
+    p = sub.add_parser("read", help="读某封邮件正文")
+    p.add_argument("--account", required=True)
+    p.add_argument("--id", type=int, help="列表序号（0 = 最新）")
+    p.add_argument("--uid", help="imap 通道的邮件 uid（桌面端用这个）")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--folder", default="INBOX")
+    p.add_argument("--max-chars", type=int, default=4000)
+    p.add_argument("--preview", action="store_true", help="用 macOS 快速查看预览附件")
+    p.add_argument("--attachment", help="按附件 ID 保存到下载文件夹")
+    p.add_argument("--original-name", default="")
+    p.add_argument("--index-attachments", action="store_true")
+    p.set_defaults(func=cmd_read)
+
+    p = sub.add_parser("library", help="查询附件、管理本机下载")
+    p.add_argument("action", choices=["search", "scan", "downloads", "clear", "reveal", "preview"])
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--account")
+    p.add_argument("--id")
+    p.add_argument("--offset", type=int, default=0)
+    p.add_argument("--restart", action="store_true")
+    p.set_defaults(func=cmd_library)
+
+    p = sub.add_parser("stats", help="账号邮件统计")
+    p.add_argument("--account", help="省略则所有账号")
+    p.add_argument("--folder", default="INBOX")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_stats)
+
+    p = sub.add_parser("mark", help="标记已读/未读")
+    p.add_argument("--account", required=True)
+    p.add_argument("--id", type=int, help="列表序号（0 = 最新）")
+    p.add_argument("--uid", help="imap 通道的邮件 uid")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--folder", default="INBOX")
+    group = p.add_mutually_exclusive_group(required=True)
+    group.add_argument("--read", dest="read", action="store_true")
+    group.add_argument("--unread", dest="read", action="store_false")
+    p.set_defaults(func=cmd_mark)
+
+    p = sub.add_parser("account", help="绑定 / 验证 / 移除 IMAP 邮箱（密码从标准输入读）")
+    asub = p.add_subparsers(dest="account_command", required=True)
+    ap = asub.add_parser("providers", help="支持的邮箱服务商和获取密码的步骤")
+    ap.add_argument("--json", action="store_true")
+    ap = asub.add_parser("discover", help="列出本机其他邮件 App（如网易邮箱大师）里登录过的邮箱地址")
+    ap.add_argument("--json", action="store_true")
+    ap = asub.add_parser("add", help="验证登录后绑定邮箱")
+    ap.add_argument("--email", required=True)
+    ap.add_argument("--provider", choices=sorted(PROVIDERS))
+    ap.add_argument("--display")
+    ap.add_argument("--json", action="store_true")
+    for name, text in (("test", "用已存的密码登录一次"), ("remove", "从 wicket 移除，并删掉钥匙串里的密码"),
+                       ("migrate", "把 kyvault 里的密码搬进钥匙串，验证登录后改配置")):
+        ap = asub.add_parser(name, help=text)
+        ap.add_argument("--email", required=True)
+        ap.add_argument("--json", action="store_true")
+    for name, text in (("agently-status", "Agent Mail（agent.qq.com）是否已装命令行、已登录"),
+                       ("agently-login", "发起 Agent Mail 微信扫码授权，返回要打开的链接"),
+                       ("agently-logout", "在 wicket 里隐藏 Agent Mail 账号（不动它自己的登录态）")):
+        ap = asub.add_parser(name, help=text)
+        ap.add_argument("--json", action="store_true")
+        ap.add_argument("--email")
+        if name == "agently-status":
+            ap.add_argument("--show", action="store_true", help="取消隐藏")
+    ap = asub.add_parser("lark-status", help="飞书 / Lark 邮箱：本机 lark-cli 有哪些 profile、哪个已授权邮箱")
+    ap.add_argument("--json", action="store_true")
+    ap = asub.add_parser("lark-visibility", help="隐藏不用的飞书 / Lark 配置，或在 Wicket 中恢复显示")
+    ap.add_argument("--profile", required=True)
+    ap.add_argument("--show", action="store_true", help="恢复显示")
+    ap.add_argument("--json", action="store_true")
+    ap = asub.add_parser("lark-setup", help="新增独立的飞书 / Lark 邮箱配置，返回官方浏览器链接")
+    ap.add_argument("--brand", choices=tuple(LARK_BRANDS), required=True)
+    ap.add_argument("--json", action="store_true")
+    for name, text in (("lark-login", "给某个 profile 发起邮箱授权，返回要打开的链接"),
+                       ("lark-connect", "把已授权邮箱的 profile 接进 wicket（查一次邮箱地址）"),
+                       ("lark-logout", "在 wicket 里隐藏这个飞书 / Lark 邮箱（不动 lark-cli 的登录态）")):
+        ap = asub.add_parser(name, help=text)
+        ap.add_argument("--profile", required=True)
+        ap.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_account)
+
+    p = sub.add_parser("send", help="发信（经 SMTP）")
+    p.add_argument("--from", dest="sender", required=True)
+    p.add_argument("--to", required=True)
+    p.add_argument("--cc")
+    p.add_argument("--subject", required=True)
+    p.add_argument("--body")
+    p.add_argument("--body-file")
+    p.add_argument("--yes", action="store_true", help="确认发送")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_send)
+
+    return parser
+
+
+# ---------- 常驻取信服务（wicket serve） ----------
+#
+# 每条命令都是新起的进程：连服务器、TLS、登录、（网易）发 ID 每次都来一遍，Gmail 光这些就 0.7 秒以上。
+# 设了 WICKET_SERVE=1（桌面端会设）时，列表 / 搜索 / 读信 / 统计 / 验证码 / 标记 / 文件夹这几条命令
+# 转给本机的常驻服务去跑：它留着各邮箱已登录的连接，列表没变就只补一次已读状态，读过的信直接给。
+# 服务只听本机用户目录下的 Unix socket（目录 700），闲置 10 分钟自己退出；脚本更新后旧服务会让位。
+# 连不上服务就照旧本地跑，结果完全一样。
+
+SERVE_COMMANDS = {"list", "search", "read", "stats", "codes", "mark", "folders"}
+SERVE_IDLE_SECONDS = int(os.environ.get("WICKET_SERVE_IDLE") or 600)
+
+
+def serve_dir() -> Path:
+    return Path(os.environ.get("WICKET_SERVE_DIR") or (Path.home() / ".config/wicket/run"))
+
+
+def _serve_stamp() -> str:
+    """脚本版本 + 影响结果的配置路径；任何一样不同，旧服务都不能代答。"""
+    me = Path(__file__).resolve()
+    env = {k: v for k, v in os.environ.items()
+           if k.startswith("WICKET_") and k not in ("WICKET_SERVE", "WICKET_CHANNELS", "WICKET_SERVE_IDLE")}
+    return json.dumps([str(me), me.stat().st_mtime_ns, sorted(env.items())])
+
+
+def _serve_call(raw: list[str], timeout: float = 300.0):
+    """把命令交给常驻服务；拿不到结果返回 None，调用方本地照跑。"""
+    import socket
+    sock_path = serve_dir() / "serve.sock"
+
+    def connect():
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(timeout)
+        s.connect(str(sock_path))
+        return s
+
+    try:
+        s = connect()
+    except OSError:
+        _serve_spawn()
+        s = None
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and s is None:
+            time.sleep(0.05)
+            try:
+                s = connect()
+            except OSError:
+                s = None
+        if s is None:
+            return None
+    try:
+        req = {"argv": raw, "stamp": _serve_stamp(),
+               "env": {"WICKET_CHANNELS": os.environ["WICKET_CHANNELS"]} if "WICKET_CHANNELS" in os.environ else {}}
+        s.sendall(json.dumps(req, ensure_ascii=False).encode() + b"\n")
+        buf = b""
+        while not buf.endswith(b"\n"):
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+        res = json.loads(buf or b"{}")
+    except (OSError, ValueError):
+        return None
+    finally:
+        s.close()
+    if not isinstance(res, dict) or res.get("refuse") or "code" not in res:
+        return None
+    return res
+
+
+def _serve_spawn() -> None:
+    try:
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "serve"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True, env={k: v for k, v in os.environ.items() if k != "WICKET_SERVE"})
+    except OSError:
+        pass
+
+
+class _RequestStream:
+    """sys.stdout / sys.stderr 的替身：在请求线程里写进这次请求的缓冲，别处照常写到原来的地方。"""
+
+    def __init__(self, real, field: str):
+        self._real, self._field = real, field
+
+    def write(self, text):
+        req = _REQ.get()
+        return (req[self._field] if req else self._real).write(text)
+
+    def flush(self):
+        if not _REQ.get():
+            self._real.flush()
+
+    def isatty(self):
+        return False
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+def run_server() -> int:
+    """常驻服务本体：一个连接一条命令，各开一个线程；同一邮箱的连接靠锁串行。"""
+    import fcntl
+    import io
+    import socket
+    global _IN_SERVER
+    d = serve_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    os.chmod(d, 0o700)
+    lock = open(d / "serve.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return 0  # 已经有一个在跑
+    sock_path = d / "serve.sock"
+    try:
+        sock_path.unlink()
+    except FileNotFoundError:
+        pass
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(str(sock_path))
+    os.chmod(sock_path, 0o600)
+    srv.listen(32)
+    srv.settimeout(5)
+    _IN_SERVER = True
+    sys.stdout = _RequestStream(sys.stdout, "out")
+    sys.stderr = _RequestStream(sys.stderr, "err")
+    stamp = _serve_stamp()
+    state = {"last": time.monotonic(), "busy": 0, "stop": False}
+    guard = threading.Lock()
+
+    def handle(conn):
+        try:
+            conn.settimeout(10)
+            buf = b""
+            while not buf.endswith(b"\n"):
+                chunk = conn.recv(65536)
+                if not chunk:
+                    return
+                buf += chunk
+            req = json.loads(buf)
+            argv = [str(a) for a in req.get("argv") or []]
+            if req.get("stamp") != stamp:
+                conn.sendall(b'{"refuse": "stale"}\n')
+                state["stop"] = True  # 脚本或配置变了：让位给新服务
+                return
+            if not argv or argv[0] not in SERVE_COMMANDS:
+                conn.sendall(b'{"refuse": "command"}\n')
+                return
+            ctx = {"out": io.StringIO(), "err": io.StringIO(), "env": dict(req.get("env") or {})}
+            token = _REQ.set(ctx)
+            try:
+                code = main(argv)
+            except SystemExit as exc:  # argparse 报错
+                code = exc.code if isinstance(exc.code, int) else 2
+            except Exception as exc:
+                print(f"错误: 服务内部出错（{type(exc).__name__}）", file=sys.stderr)
+                code = 1
+            finally:
+                _REQ.reset(token)
+            conn.settimeout(None)
+            conn.sendall(json.dumps({"code": code or 0, "out": ctx["out"].getvalue(), "err": ctx["err"].getvalue()},
+                                    ensure_ascii=False).encode() + b"\n")
+        except (OSError, ValueError):
+            pass
+        finally:
+            conn.close()
+            with guard:
+                state["busy"] -= 1
+                state["last"] = time.monotonic()
+
+    while not state["stop"]:
+        with guard:
+            idle = state["busy"] == 0 and time.monotonic() - state["last"] > SERVE_IDLE_SECONDS
+        if idle:
+            break
+        try:
+            conn, _ = srv.accept()
+        except socket.timeout:
+            continue
+        except OSError:
+            break
+        with guard:
+            state["busy"] += 1
+        threading.Thread(target=handle, args=(conn,), daemon=True).start()
+    srv.close()
+    try:
+        sock_path.unlink()
+    except FileNotFoundError:
+        pass
+    for entry in list(_POOL.values()):
+        ImapSession._close(entry.get("conn"))
+    _POOL.clear()
+    _IN_SERVER = False
+    sys.stdout, sys.stderr = sys.stdout._real, sys.stderr._real
+    lock.close()
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw = sys.argv[1:] if argv is None else argv
+    if raw and raw[0] == "serve":
+        return run_server()
+    if (raw and raw[0] in SERVE_COMMANDS and "--preview" not in raw and not _IN_SERVER and os.environ.get("WICKET_SERVE") == "1"):
+        res = _serve_call(raw)
+        if res is not None:
+            sys.stdout.write(res.get("out") or "")
+            sys.stderr.write(res.get("err") or "")
+            return int(res["code"])
+    if raw and raw[0] in ("gate", "mcp"):
+        # 授权层在同目录的 wicket-gate 里；install.sh 装的是软链，所以按真实路径找
+        gate = Path(__file__).resolve().parent / "wicket-gate"
+        os.execv(sys.executable, [sys.executable, str(gate), *raw])
+    if raw and raw[0] == "migrate":
+        migrate = Path(__file__).resolve().parent / "wicket-migrate"
+        os.execv(sys.executable, [sys.executable, str(migrate), *raw[1:]])
+    if raw and raw[0] == "alias":
+        # 转发地址（Cloudflare Email Routing），契约见 docs/agent-mail-and-aliases.md
+        alias = Path(__file__).resolve().parent / "wicket-alias"
+        os.execv(sys.executable, [sys.executable, str(alias), *raw[1:]])
+    if raw and raw[0] == "digest":
+        # 邮件日报与飞书 / 企业微信推送，契约见 docs/digest.md
+        digest = Path(__file__).resolve().parent / "wicket-digest"
+        os.execv(sys.executable, [sys.executable, str(digest), *raw[1:]])
+    if raw and raw[0] == "contacts":
+        # 本机通讯录，契约见 docs/contacts.md
+        contacts = Path(__file__).resolve().parent / "wicket-contacts"
+        os.execv(sys.executable, [sys.executable, str(contacts), *raw[1:]])
+    if raw and raw[0] == "testmail":
+        # 开发测试用的临时收件箱（Catchmail 等），契约见 docs/testmail.md
+        testmail = Path(__file__).resolve().parent / "wicket-testmail"
+        os.execv(sys.executable, [sys.executable, str(testmail), *raw[1:]])
+    if raw and raw[0] == "feedback":
+        # 本机问题反馈收件箱（报错旁的「反馈」按钮），契约见 docs/feedback.md
+        feedback = Path(__file__).resolve().parent / "wicket-feedback"
+        os.execv(sys.executable, [sys.executable, str(feedback), *raw[1:]])
+    if raw and raw[0] == "totp":
+        # 身份验证器在同目录的 wicket-totp 里，契约见 docs/totp.md
+        totp = Path(__file__).resolve().parent / "wicket-totp"
+        os.execv(sys.executable, [sys.executable, str(totp), *raw[1:]])
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except WicketError as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return 2
+
+
+def auto_migrate() -> None:
+    """改名前的 ~/.config/mailctl 还在：静默迁到 wicket 一次（配置、钥匙串、Agent 配置）。测试和自定义路径时不动。"""
+    if any(os.environ.get(k) for k in ("WICKET_IMAP_CONFIG", "WICKET_GATE_DIR", "WICKET_TOTP_CONFIG",
+                                       "WICKET_NO_MIGRATE")):
+        return
+    if not (Path.home() / ".config" / "mailctl").is_dir():
+        return
+    script = Path(__file__).resolve().parent / "wicket-migrate"
+    try:
+        subprocess.run([sys.executable, str(script)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=120, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+if __name__ == "__main__":
+    auto_migrate()
+    raise SystemExit(main())

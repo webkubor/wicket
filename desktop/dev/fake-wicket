@@ -1,0 +1,1459 @@
+#!/usr/bin/env python3
+"""假的 wicket：按 docs/json-contract.md 返回假数据，只给桌面端开发用。
+
+用法：WICKET_BIN=desktop/dev/fake-wicket pnpm tauri dev
+环境变量：
+  FAKE_WICKET_DELAY  每条命令的模拟延迟（秒，默认 0.3）
+  FAKE_WICKET_FAIL   设为命令名（如 list）时该命令直接失败，用来看错误态；
+                      gate 的子命令也可以单独指定（如 send-draft），设为 gate 则全部失败
+  FAKE_WICKET_GATE_STATE  gate 状态文件（默认 $TMPDIR/fake-wicket-gate.json）
+  FAKE_WICKET_ACCOUNT_STATE  绑定邮箱的增删记录（默认 $TMPDIR/fake-wicket-accounts.json）
+  FAKE_WICKET_LOGIN_DELAY  account add / test 模拟登录验证的耗时（秒，默认 2）
+  FAKE_WICKET_EMPTY=1     状态文件还不存在时，从「一个账号都没有」开始（看空态）
+  FAKE_WICKET_TOTP_STATE  身份验证器条目（默认 $TMPDIR/fake-wicket-totp.json，含假密钥）
+  FAKE_WICKET_TOTP_EMPTY=1  状态文件还不存在时，身份验证器从空开始
+  FAKE_WICKET_FAIL=totp   所有 totp 命令失败；totp-add / totp-rename 之类只让一个子命令失败
+  FAKE_WICKET_TOTP_BROKEN 设为条目 id 或服务名时，totp codes 里这一条返回 error（看卡片错误态）
+  FAKE_WICKET_DIGEST_STATE  邮件日报配置和历史（默认 $TMPDIR/fake-wicket-digest.json）
+  FAKE_WICKET_DIGEST_EMPTY=1  状态文件还不存在时，日报从「没有渠道、全部关着」开始
+  FAKE_WICKET_FAIL=digest 所有 digest 命令失败；digest-channel-test 之类只让一个子命令失败
+  FAKE_WICKET_AGENTLY_STATE  Agent Mail 的安装 / 登录状态（默认 $TMPDIR/fake-wicket-agently.json）
+  FAKE_WICKET_AGENTLY     状态文件还不存在时：0 = 本机没装 agently-cli，login = 装了没登录，capped = 未读封顶（50+）
+  FAKE_WICKET_AGENTLY_LOGIN_SECONDS  agently-login 之后多少秒算扫码成功（默认取 fake-data.json 的 login_seconds）
+  FAKE_WICKET_ALIAS_STATE  转发地址的连接状态和列表（默认 $TMPDIR/fake-wicket-aliases.json）
+  FAKE_WICKET_ALIAS       状态文件还不存在时：0 = 没连 Cloudflare（wrangler 已授权），login = wrangler 没授权，nowrangler = 没装 wrangler
+  FAKE_WICKET_ALIAS_LOGIN_SECONDS  alias login 之后多少秒算授权完成（默认 6）
+  FAKE_WICKET_FAIL=alias  所有 alias 命令失败；alias-sync 之类只让一个子命令失败
+alias connect（不带 --wrangler）的 Token 从 stdin 读；Token 是 bad / noperm 时失败。
+digest 渠道名里带「坏」时测试推送 / 推送失败；webhook 地址和密钥从 stdin 读，假 CLI 只校验格式、不保存。
+totp add 的密钥 / otpauth 链接从 stdin 读；密钥 bad（太短）时报错。
+account add 的密码从 stdin 读；密码是 wrong 时登录失败。FAKE_WICKET_FAIL=test 让 account test 失败。
+已读状态存在 $TMPDIR/fake-wicket-state.json，gate 状态存在上面的文件，删掉即可复位。
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import hmac
+import html
+import json
+import re
+import os
+import secrets
+import sys
+import struct
+import tempfile
+import time
+import urllib.parse
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+DATA = Path(__file__).resolve().parent / "fake-data.json"
+STATE = Path(tempfile.gettempdir()) / "fake-wicket-state.json"
+GATE_STATE = Path(os.environ.get("FAKE_WICKET_GATE_STATE")
+                  or Path(tempfile.gettempdir()) / "fake-wicket-gate.json")
+ACCOUNT_STATE = Path(os.environ.get("FAKE_WICKET_ACCOUNT_STATE")
+                     or Path(tempfile.gettempdir()) / "fake-wicket-accounts.json")
+TOTP_STATE = Path(os.environ.get("FAKE_WICKET_TOTP_STATE")
+                  or Path(tempfile.gettempdir()) / "fake-wicket-totp.json")
+DIGEST_STATE = Path(os.environ.get("FAKE_WICKET_DIGEST_STATE")
+                    or Path(tempfile.gettempdir()) / "fake-wicket-digest.json")
+AGENTLY_STATE = Path(os.environ.get("FAKE_WICKET_AGENTLY_STATE")
+                     or Path(tempfile.gettempdir()) / "fake-wicket-agently.json")
+ALIAS_STATE = Path(os.environ.get("FAKE_WICKET_ALIAS_STATE")
+                   or Path(tempfile.gettempdir()) / "fake-wicket-aliases.json")
+TZ = timezone(timedelta(hours=8))
+
+
+class Fail(Exception):
+    pass
+
+
+def load():
+    data = json.loads(DATA.read_text(encoding="utf-8"))
+    data["accounts"] = current_accounts(data)
+    state = {}
+    if STATE.exists():
+        try:
+            state = json.loads(STATE.read_text(encoding="utf-8"))
+        except ValueError:
+            state = {}
+    now = datetime.now(TZ).replace(microsecond=0)
+    for m in data["messages"]:
+        key = f'{m["account"]}:{m["uid"]}'
+        if key in state:
+            m["read"] = state[key]
+        m["date"] = (now - timedelta(minutes=m["minutes_ago"])).isoformat()
+    return data, state
+
+
+def account_keys(data, account):
+    keys = [a["key"] for a in data["accounts"]]
+    if account is None:
+        return keys
+    if account not in keys:
+        raise Fail(f"找不到账号 {account}")
+    return [account]
+
+
+def msgs_of(data, key):
+    ms = [m for m in data["messages"] if m["account"] == key]
+    return sorted(ms, key=lambda m: m["minutes_ago"])
+
+
+def summary(m, index, folder):
+    row = {"account": m["account"], "channel": "imap", "index": index, "uid": m["uid"],
+           "date": m["date"], "sender": m["sender"], "subject": m["subject"],
+           "read": m["read"], "folder": folder}
+    if is_agently(m["account"]):  # Agent Mail 的行没有 to / alias，body 是摘要
+        return row | {"channel": "agently", "body": m["body"][:80]}
+    return row | {"to": m["to"], "alias": alias_of(m)}
+
+
+# ---------- Agent Mail（agently-cli）与转发地址的状态，docs/agent-mail-and-aliases.md ----------
+
+def _raw():
+    return json.loads(DATA.read_text(encoding="utf-8"))
+
+
+def is_agently(key):
+    return key == _raw()["agently"]["account"]["key"]
+
+
+def _read_state(path):
+    if path.exists():
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            pass
+    return None
+
+
+def agently_load():
+    st = _read_state(AGENTLY_STATE)
+    if st is None:
+        mode = os.environ.get("FAKE_WICKET_AGENTLY", "")
+        st = {"installed": mode != "0", "logged_in": mode not in ("0", "login"), "hidden": False,
+              "capped": mode == "capped", "login_at": None}
+    wait = float(os.environ.get("FAKE_WICKET_AGENTLY_LOGIN_SECONDS") or _raw()["agently"]["login_seconds"])
+    if st["login_at"] and time.time() - st["login_at"] >= wait:
+        st.update(logged_in=True, hidden=False, login_at=None)
+        agently_save(st)
+    return st
+
+
+def agently_save(st):
+    AGENTLY_STATE.write_text(json.dumps(st), encoding="utf-8")
+
+
+def _now_iso(minutes=0):
+    return (datetime.now(TZ) + timedelta(minutes=minutes)).replace(microsecond=0).isoformat()
+
+
+def alias_load():
+    st = _read_state(ALIAS_STATE)
+    if st is None:
+        mode = os.environ.get("FAKE_WICKET_ALIAS", "")
+        off = mode in ("0", "login", "nowrangler")
+        st = {"connected": not off, "auth": "" if off else "wrangler", "login_at": None,
+              "synced_at": None if off else _now_iso(-35), "items": [] if off else _raw()["aliases"]["items"],
+              "wrangler": {"installed": mode != "nowrangler", "logged_in": mode not in ("login", "nowrangler")}}
+    if st["login_at"] and time.time() - st["login_at"] >= float(os.environ.get("FAKE_WICKET_ALIAS_LOGIN_SECONDS", "6")):
+        st["wrangler"]["logged_in"] = True
+        st["login_at"] = None
+        alias_save(st)
+    return st
+
+
+def alias_save(st):
+    ALIAS_STATE.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+
+
+def alias_of(m):
+    """这封信算不算经转发地址来的：收件地址在列表里（或落在 catch-all 的域名下）才算。"""
+    a = m.get("alias") or ""
+    for x in alias_load()["items"] if a else []:
+        if x["enabled"] and (x["address"] == a or (x["catch_all"] and a.endswith(x["address"][1:]))):
+            return a
+    return ""
+
+
+def via_alias(m, via):
+    a = alias_of(m)
+    if not a:
+        return False
+    if via.startswith("*@"):  # catch-all：只留没有专门规则的地址
+        return a.endswith(via[1:]) and not any(not x["catch_all"] and x["address"] == a for x in alias_load()["items"])
+    return a == via.lower()
+
+
+def alias_account(a):
+    """--account 省略时，--alias 自动用它转发到的邮箱。"""
+    if a.account or not a.alias:
+        return a.account
+    return next((x["target"] for x in alias_load()["items"] if x["address"] == a.alias.lower()), None)
+
+
+def find(data, account, uid, idx):
+    ms = msgs_of(data, account_keys(data, account)[0])
+    if uid is not None:
+        for m in ms:
+            if m["uid"] == uid:
+                return m
+        raise Fail(f"{account} 里没有 uid={uid} 的邮件")
+    if idx is None or not 0 <= idx < len(ms):
+        raise Fail("请用 --uid 或有效的 --id 指定邮件")
+    return ms[idx]
+
+
+def by_date(items):
+    return sorted(items, key=lambda x: x.get("date", ""), reverse=True)
+
+
+def cmd_accounts(a, data, state):
+    return [{k: v for k, v in acc.items() if k != "total"} for acc in data["accounts"]]
+
+
+def cmd_list(a, data, state):
+    out = []
+    for key in account_keys(data, alias_account(a)):
+        rows = [(i, m) for i, m in enumerate(msgs_of(data, key)) if not a.alias or via_alias(m, a.alias)]
+        out += [summary(m, i, a.folder) for i, m in rows[: a.limit]]
+    return by_date(out)
+
+
+def cmd_search(a, data, state):
+    q = a.query.lower()
+    field = {"subject": "subject", "sender": "sender", "body": "body"}[a.scope]
+    out = []
+    for key in account_keys(data, alias_account(a)):
+        for i, m in enumerate(msgs_of(data, key)):
+            if q in m[field].lower() and (not a.alias or via_alias(m, a.alias)):
+                out.append(summary(m, i, a.folder))
+    return by_date(out)[: a.limit]
+
+
+def cmd_read(a, data, state):
+    m = find(data, a.account, a.uid, a.id)
+    return {"account": m["account"], "channel": "agently" if is_agently(m["account"]) else "imap",
+            "uid": m["uid"], "folder": a.folder,
+            "subject": m["subject"], "sender": m["sender"], "to": m["to"], "cc": m["cc"],
+            "date": m["date"], "body": m["body"], "html": m["html"], "codes": m["codes"], "alias": alias_of(m)}
+
+
+def cmd_mark(a, data, state):
+    m = find(data, a.account, a.uid, a.id)
+    if is_agently(m["account"]):
+        raise Fail("Agent Mail 暂不支持标记已读 / 未读")
+    state[f'{m["account"]}:{m["uid"]}'] = a.read
+    STATE.write_text(json.dumps(state), encoding="utf-8")
+    return {"ok": True, "read": a.read}
+
+
+def cmd_stats(a, data, state):
+    out = []
+    for key in account_keys(data, a.account):
+        acc = next(x for x in data["accounts"] if x["key"] == key)
+        unread = sum(1 for m in msgs_of(data, key) if not m["read"])
+        if is_agently(key):  # 没有总数，未读最多数到 50
+            capped = agently_load().get("capped", False)
+            out.append({"account": key, "channel": "agently", "folder": a.folder, "total": None,
+                        "unread": 50 if capped else min(unread, 50), "unread_capped": capped})
+            continue
+        out.append({"account": key, "channel": "imap", "folder": a.folder,
+                    "total": acc["total"], "unread": unread})
+    return out
+
+
+def cmd_codes(a, data, state):
+    out = []
+    for key in account_keys(data, a.account):
+        hits = [m for m in msgs_of(data, key) if m["codes"] and a.query in m["subject"]]
+        out += [{"account": m["account"], "uid": m["uid"], "date": m["date"], "sender": m["sender"],
+                 "subject": m["subject"], "codes": m["codes"]} for m in hits[: a.limit]]
+    return by_date(out)
+
+
+def cmd_send(a, data, state):
+    account_keys(data, a.sender)
+    if "@" not in a.to:
+        raise Fail(f"收件人地址无效：{a.to}")
+    body = a.body or ""
+    if a.body_file:
+        body = Path(a.body_file).read_text(encoding="utf-8")
+    if not a.yes:
+        out = {"ok": True, "preview": True, "from": a.sender, "to": a.to, "cc": a.cc or "",
+               "subject": a.subject, "body": body,
+               "html": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"generator\" content=\"Wicket\"></head><body><div>"
+                       + html.escape(body).replace("\n", "<br>") + "</div></body></html>"}
+        return out if is_agently(a.sender) else out | {"smtp": f"smtp.{a.sender.split('@')[1]}:465"}
+    return {"ok": True}
+
+
+# ---------- account（绑定邮箱，docs/json-contract.md） ----------
+
+def account_state(data):
+    if ACCOUNT_STATE.exists():
+        try:
+            return json.loads(ACCOUNT_STATE.read_text(encoding="utf-8"))
+        except ValueError:
+            pass
+    removed = [a["key"] for a in data["accounts"]] if os.environ.get("FAKE_WICKET_EMPTY") == "1" else []
+    return {"removed": removed, "added": []}
+
+
+def current_accounts(data):
+    st = account_state(data)
+    base = [a for a in data["accounts"] if a["key"] not in st["removed"]]
+    out = base + [a | {"total": 0} for a in st["added"] if a["key"] not in st["removed"]]
+    ag = agently_load()
+    if ag["installed"] and ag["logged_in"] and not ag["hidden"]:  # 登录着且没被隐藏的 Agent Mail
+        out.append(data["agently"]["account"] | {"total": None})
+    return out
+
+
+def public_provider(p):
+    return {k: v for k, v in p.items() if k != "fail_hint"}
+
+
+def find_provider(data, email, provider):
+    if provider:
+        p = next((x for x in data["providers"] if x["id"] == provider), None)
+        if p is None:
+            raise Fail(f"不认识的服务商：{provider}")
+        return p
+    domain = email.rsplit("@", 1)[-1].lower()
+    p = next((x for x in data["providers"] if domain in x["domains"]), None)
+    if p is None:
+        raise Fail(f"认不出 {domain} 是哪家的邮箱，请用 --provider 指定")
+    return p
+
+
+def fake_login(p, password):
+    time.sleep(float(os.environ.get("FAKE_WICKET_LOGIN_DELAY", "2")))
+    if password == "wrong":
+        host = {"gmail": "imap.gmail.com", "qq": "imap.qq.com"}.get(p["id"], f'imap.{p["id"]}.com')
+        raise Fail(f"登录 {host} 失败：用户名或密码不对。{p['fail_hint']}")
+
+
+def account_providers(a, data, st):
+    return [public_provider(p) for p in data["providers"]]
+
+
+def account_discover(a, data, st):
+    return [{"email": e, "provider": "gmail" if e.endswith("@gmail.com") else "163",
+             "source": "网易邮箱大师", "bound": False}
+            for e in ("dockerkubor@163.com", "luminaagent@163.com")]
+
+
+def account_add(a, data, st):
+    email = a.email.strip()
+    if "@" not in email:
+        raise Fail(f"邮箱地址无效：{email}")
+    password = "".join(sys.stdin.readline().split())
+    if not password:
+        raise Fail("没有收到密码（应从标准输入传一行）")
+    p = find_provider(data, email, a.provider)
+    fake_login(p, password)
+    existing = next((x for x in data["accounts"] if x["key"] == email), None)
+    acc = {"key": email, "email": email, "display": a.display or (existing or {}).get("display") or email,
+           "kind": "imap", "channel": "imap", "provider": p["id"], "gmail": p["id"] == "gmail", "enabled": True}
+    if existing is None:
+        if email in st["removed"]:
+            st["removed"].remove(email)
+            base = json.loads(DATA.read_text(encoding="utf-8"))["accounts"]
+            if not any(x["key"] == email for x in base):
+                st["added"] = [x for x in st["added"] if x["key"] != email] + [acc]
+        else:
+            st["added"].append(acc)
+    else:
+        st["added"] = [acc if x["key"] == email else x for x in st["added"]]
+    return {"ok": True, "created": existing is None, "account": acc}
+
+
+def _existing(data, email):
+    acc = next((x for x in data["accounts"] if x["key"] == email), None)
+    if acc is None:
+        raise Fail(f"找不到账号 {email}")
+    return acc
+
+
+def account_test(a, data, st):
+    acc = _existing(data, a.email)
+    if os.environ.get("FAKE_WICKET_FAIL") == "test":
+        p = next(x for x in data["providers"] if x["id"] == acc["provider"])
+        time.sleep(float(os.environ.get("FAKE_WICKET_LOGIN_DELAY", "2")))
+        raise Fail(f"登录失败：密码可能已失效（FAKE_WICKET_FAIL 模拟）。{p['fail_hint']}")
+    fake_login(next(x for x in data["providers"] if x["id"] == acc["provider"]), "ok")
+    return {"ok": True}
+
+
+def account_remove(a, data, st):
+    _existing(data, a.email)
+    st["removed"].append(a.email)
+    return {"ok": True, "secret": f"secret://email/{a.email}"}
+
+
+def agently_status(a, data, st):
+    ag = agently_load()
+    if a.show:
+        ag["hidden"] = False
+        agently_save(ag)
+    ok = ag["installed"] and ag["logged_in"]
+    email = data["agently"]["account"]["key"]
+    return {"installed": ag["installed"], "version": data["agently"]["version"] if ag["installed"] else "",
+            "logged_in": ok, "email": email if ok else "", "aliases": [email] if ok else [],
+            "error": "" if ok else ("还没有登录" if ag["installed"] else "本机没有找到 agently-cli"),
+            "install_hint": data["agently"]["install_hint"]}
+
+
+def agently_login(a, data, st):
+    ag = agently_load()
+    if not ag["installed"]:
+        raise Fail(f'本机没有找到 agently-cli，先运行：{data["agently"]["install_hint"]}')
+    ag["login_at"] = time.time()
+    agently_save(ag)
+    return {"ok": True, "url": data["agently"]["login_url"],
+            "log": str(Path.home() / ".config/wicket/agently-login.log")}
+
+
+def agently_logout(a, data, st):
+    ag = agently_load()
+    ag["hidden"] = True
+    agently_save(ag)
+    return {"ok": True}
+
+
+def cmd_account(a, data, state):
+    if os.environ.get("FAKE_WICKET_FAIL") in (a.account_cmd,) and a.account_cmd != "test":
+        raise Fail("账号配置 ~/.config/wicket/imap.json 不可写（FAKE_WICKET_FAIL 模拟）")
+    st = account_state(json.loads(DATA.read_text(encoding="utf-8")))
+    result = a.account_func(a, data, st)
+    ACCOUNT_STATE.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+    return result
+
+
+# ---------- totp（身份验证器，docs/totp.md） ----------
+
+def totp_load():
+    if TOTP_STATE.exists():
+        try:
+            return json.loads(TOTP_STATE.read_text(encoding="utf-8"))
+        except ValueError:
+            pass
+    if os.environ.get("FAKE_WICKET_TOTP_EMPTY") == "1":
+        return []
+    items = json.loads(DATA.read_text(encoding="utf-8"))["totp"]["items"]
+    for x in items:  # 假数据只存原文 seed，载入时转成 Base32
+        if "seed" in x:
+            x["secret"] = base64.b32encode(x.pop("seed").encode()).decode().rstrip("=")
+    return items
+
+
+def totp_public(item):
+    return {k: v for k, v in item.items() if k != "secret"}
+
+
+def b32decode(secret):
+    s = "".join(secret.split()).replace("-", "").upper().rstrip("=")
+    if not s or any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567" for c in s):
+        raise Fail("密钥格式不对：只能包含字母 A–Z 和数字 2–7")
+    if len(s) < 16:
+        raise Fail("密钥太短，至少 16 位；请核对后重新粘贴")
+    return base64.b32decode(s + "=" * (-len(s) % 8))
+
+
+def hotp(key, counter, digits, algorithm):
+    mac = hmac.new(key, struct.pack(">Q", counter), getattr(hashlib, algorithm.lower(), hashlib.sha1)).digest()
+    off = mac[-1] & 0x0F
+    n = struct.unpack(">I", mac[off:off + 4])[0] & 0x7FFFFFFF
+    return str(n % (10 ** digits)).zfill(digits)
+
+
+def _varint(buf, i):
+    shift = n = 0
+    while True:
+        b = buf[i]
+        i += 1
+        n |= (b & 0x7F) << shift
+        shift += 7
+        if not b & 0x80:
+            return n, i
+
+
+def _fields(buf):
+    i, out = 0, []
+    while i < len(buf):
+        key, i = _varint(buf, i)
+        no, wt = key >> 3, key & 7
+        if wt == 0:
+            v, i = _varint(buf, i)
+        elif wt == 2:
+            ln, i = _varint(buf, i)
+            v, i = buf[i:i + ln], i + ln
+        else:
+            raise Fail("迁移二维码的数据无法识别")
+        out.append((no, v))
+    return out
+
+
+def parse_migration(text):
+    """Google Authenticator「转移账号」导出：protobuf MigrationPayload，只取 otp_parameters。"""
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(text).query)
+    if "data" not in q:
+        raise Fail("迁移链接里没有 data 参数")
+    try:
+        payload = base64.b64decode(q["data"][0] + "==")
+    except ValueError as exc:
+        raise Fail("迁移链接的 data 不是合法的 Base64") from exc
+    out = []
+    for no, raw in _fields(payload):
+        if no != 1:
+            continue
+        f = dict(_fields(raw))
+        name = f.get(2, b"").decode()
+        issuer = f.get(3, b"").decode()
+        account = name.split(":", 1)[1].strip() if ":" in name else name
+        out.append({"label": f"{issuer}:{account}" if issuer else name, "secret": f.get(1, b""),
+                    "issuer": issuer or (name.split(":", 1)[0] if ":" in name else name), "account": account,
+                    "digits": 8 if f.get(5) == 2 else 6, "period": 30,
+                    "algorithm": {2: "SHA256", 3: "SHA512"}.get(f.get(4), "SHA1"), "hotp": f.get(6) == 1})
+    if not out:
+        raise Fail("迁移二维码里没有账号")
+    return out
+
+
+def parse_otpauth(text, issuer, account):
+    u = urllib.parse.urlparse(text)
+    q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+    label = urllib.parse.unquote(u.path.lstrip("/"))
+    li, la = (label.split(":", 1) + [""])[:2] if ":" in label else ("", label)
+    item = {"label": label, "issuer": issuer or q.get("issuer") or li.strip() or "未命名",
+            "account": account if account is not None else la.strip(),
+            "digits": int(q.get("digits", 6)), "period": int(q.get("period", 30)),
+            "algorithm": q.get("algorithm", "SHA1").upper(), "hotp": u.netloc.lower() == "hotp"}
+    if "secret" not in q:
+        raise Fail("链接里没有 secret 参数")
+    item["secret"] = b32decode(q["secret"])
+    return [item]
+
+
+def totp_list(a, items):
+    return [totp_public(x) for x in items]
+
+
+def totp_codes(a, items):
+    now = time.time()
+    broken = os.environ.get("FAKE_WICKET_TOTP_BROKEN", "")
+    out = []
+    for x in items:
+        if a.id and x["id"] != a.id:
+            continue
+        if x["id"] == broken or x["issuer"] == broken:
+            out.append({"id": x["id"], "error": "钥匙串里找不到这个条目的密钥（wicket-totp / %s）" % x["id"]})
+            continue
+        key = b32decode(x["secret"])
+        step = int(now // x["period"])
+        out.append({"id": x["id"], "code": hotp(key, step, x["digits"], x["algorithm"]),
+                    "next": hotp(key, step + 1, x["digits"], x["algorithm"]),
+                    "period": x["period"], "expires_at": (step + 1) * x["period"]})
+    if a.id and not out:
+        raise Fail(f"找不到动态码条目 {a.id}")
+    return out
+
+
+def totp_add(a, items):
+    text = sys.stdin.read().strip()
+    if not text:
+        raise Fail("没有收到密钥或链接（应从标准输入传入）")
+    low = text.lower()
+    links = re.findall(r"otpauth(?:-migration)?://[^\s\"'<>]+", text, re.I)
+    bad = []
+    if len(links) > 1 or (len(links) == 1 and not low.startswith("otpauth")):
+        found = []
+        for link in links:
+            try:
+                found += parse_migration(link) if link.lower().startswith("otpauth-migration://") else parse_otpauth(link, None, None)
+            except Fail as exc:
+                bad.append({"label": link.split("?")[0].rsplit("/", 1)[-1], "reason": str(exc)})
+    elif low.startswith("otpauth-migration://"):
+        found = parse_migration(text)
+    elif low.startswith("otpauth://"):
+        found = parse_otpauth(text, a.issuer, a.account)
+    else:
+        if not a.issuer:
+            raise Fail("只给了密钥时必须指定服务名（--issuer）")
+        found = [{"label": a.issuer, "issuer": a.issuer, "account": a.account or "", "digits": 6, "period": 30,
+                  "algorithm": "SHA1", "hotp": False, "secret": b32decode(text)}]
+    added, skipped = [], list(bad)
+    for f in found:
+        if f.pop("hotp"):
+            skipped.append({"label": f["label"], "reason": "计数器型动态码不支持"})
+            continue
+        secret = base64.b32encode(f["secret"]).decode().rstrip("=")
+        if any(x["issuer"] == f["issuer"] and x["account"] == f["account"] and x["secret"] == secret for x in items):
+            skipped.append({"label": f["label"], "reason": "已经有了"})
+            continue
+        item = {"id": "t_" + secrets.token_hex(3), "issuer": f["issuer"], "account": f["account"],
+                "digits": f["digits"], "period": f["period"], "algorithm": f["algorithm"],
+                "added": _iso(datetime.now(TZ)), "secret": secret}
+        items.append(item)
+        added.append(totp_public(item))
+    return {"ok": True, "added": added, "skipped": skipped}
+
+
+def totp_find(items, item_id):
+    x = next((x for x in items if x["id"] == item_id), None)
+    if x is None:
+        raise Fail(f"找不到动态码条目 {item_id}")
+    return x
+
+
+def totp_rename(a, items):
+    x = totp_find(items, a.id)
+    if a.issuer is not None:
+        if not a.issuer.strip():
+            raise Fail("服务名不能为空")
+        x["issuer"] = a.issuer.strip()
+    if a.account is not None:
+        x["account"] = a.account.strip()
+    return {"ok": True, "item": totp_public(x)}
+
+
+def totp_remove(a, items):
+    items.remove(totp_find(items, a.id))
+    return {"ok": True}
+
+
+def cmd_totp(a, data, state):
+    if os.environ.get("FAKE_WICKET_FAIL") in ("totp", f"totp-{a.totp_cmd}"):
+        raise Fail("钥匙串访问被拒绝（FAKE_WICKET_FAIL 模拟）")
+    items = totp_load()
+    result = a.totp_func(a, items)
+    TOTP_STATE.write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+    return result
+
+
+# ---------- gate（docs/agent-gate.md） ----------
+
+def _iso(dt):
+    return dt.replace(microsecond=0).isoformat()
+
+
+def gate_init(now):
+    """把 fake-data.json 里的相对时间换算成绝对时间。"""
+    src = json.loads(DATA.read_text(encoding="utf-8"))["gate"]
+    ago = lambda x: _iso(now - timedelta(minutes=x["minutes_ago"]))
+    strip = lambda x, *ks: {k: v for k, v in x.items() if k not in ks}
+    return {
+        "born": _iso(now), "late": src.get("late_request"), "late_added": False,
+        "requests": [strip(r, "minutes_ago") | {"created": ago(r), "status": "pending", "decided": None,
+                                                 "grant_id": None} for r in src["requests"]],
+        "grants": [strip(x, "minutes_ago", "hours_left") | {
+            "created": ago(x), "expires": _iso(now + timedelta(hours=x["hours_left"])), "revoked": None}
+            for x in src["grants"]],
+        "drafts": [strip(d, "minutes_ago") | {"created": ago(d), "status": "pending", "decided": None,
+                                               "error": None} for d in src["drafts"]],
+        "audit": [{"ts": ago(a)} | strip(a, "minutes_ago") for a in src["audit"]],
+    }
+
+
+def gate_load():
+    now = datetime.now(TZ)
+    g = None
+    if GATE_STATE.exists():
+        try:
+            g = json.loads(GATE_STATE.read_text(encoding="utf-8"))
+        except ValueError:
+            g = None
+    if g is None:
+        g = gate_init(now)
+    # late_request 到点后才加进待批，模拟 Agent 运行中途提交申请
+    late = g.get("late")
+    if late and not g["late_added"]:
+        if (now - datetime.fromisoformat(g["born"])).total_seconds() >= late["appear_after_seconds"]:
+            g["late_added"] = True
+            g["requests"].append({k: v for k, v in late.items() if k != "appear_after_seconds"} | {
+                "created": _iso(now), "status": "pending", "decided": None, "grant_id": None})
+            g["audit"].insert(0, {"ts": _iso(now), "agent": late["agent"], "tool": "request_access",
+                                  "account": ",".join(late["accounts"]), "target": "", "decision": "pending",
+                                  "grant_id": None, "detail": late["reason"]})
+    return g
+
+
+def gate_save(g):
+    GATE_STATE.write_text(json.dumps(g, ensure_ascii=False), encoding="utf-8")
+
+
+def grant_view(x):
+    if x["revoked"]:
+        status = "revoked"
+    elif datetime.fromisoformat(x["expires"]) <= datetime.now(TZ):
+        status = "expired"
+    else:
+        status = "active"
+    return x | {"status": status}
+
+
+def new_grant(g, agent, accounts, actions, sender, subject, hours, request_id, recipient=""):
+    now = datetime.now(TZ)
+    x = {"id": "g_" + secrets.token_hex(3), "agent": agent, "accounts": accounts, "actions": actions,
+         "filter": {"sender": sender or "", "subject": subject or "", "recipient": recipient or ""}, "created": _iso(now),
+         "expires": _iso(now + timedelta(hours=hours)), "revoked": None, "request_id": request_id}
+    g["grants"].insert(0, x)
+    return x
+
+
+def find_pending(items, id_, what):
+    for x in items:
+        if x["id"] == id_:
+            if x.get("status", "pending") != "pending":
+                raise Fail(f"{what} {id_} 已经处理过了")
+            return x
+    raise Fail(f"找不到{what} {id_}")
+
+
+def gate_status(a, g):
+    return {"requests": [r for r in g["requests"] if r["status"] == "pending"],
+            "grants": [v for v in map(grant_view, g["grants"]) if v["status"] == "active"],
+            "drafts": [d for d in g["drafts"] if d["status"] == "pending"],
+            "audit": g["audit"][:50]}
+
+
+def gate_approve(a, g):
+    r = find_pending(g["requests"], a.id, "申请")
+    x = new_grant(g, r["agent"], r["accounts"], r["actions"], r["filter"]["sender"], r["filter"]["subject"],
+                  a.hours or r["hours"], r["id"], r["filter"].get("recipient", ""))
+    r.update(status="approved", decided=x["created"], grant_id=x["id"])
+    return {"ok": True, "grant": grant_view(x)}
+
+
+def gate_deny(a, g):
+    r = find_pending(g["requests"], a.id, "申请")
+    r.update(status="denied", decided=_iso(datetime.now(TZ)))
+    return {"ok": True}
+
+
+def gate_grant(a, g):
+    actions = [x for x in a.actions.split(",") if x]
+    bad = [x for x in actions if x not in ("read", "mark", "draft")]
+    if bad:
+        raise Fail(f"不认识的动作：{','.join(bad)}")
+    x = new_grant(g, a.agent, [x for x in a.accounts.split(",") if x], actions, a.sender, a.subject, a.hours, None,
+                  a.recipient)
+    return {"ok": True, "grant": grant_view(x)}
+
+
+def gate_revoke(a, g):
+    x = next((x for x in g["grants"] if x["id"] == a.id), None)
+    if x is None:
+        raise Fail(f"找不到授权 {a.id}")
+    x["revoked"] = x["revoked"] or _iso(datetime.now(TZ))
+    return {"ok": True}
+
+
+def gate_grants(a, g):
+    return [grant_view(x) for x in sorted(g["grants"], key=lambda x: x["created"], reverse=True)]
+
+
+def gate_send_draft(a, g):
+    d = find_pending(g["drafts"], a.id, "草稿")
+    d.update(status="sent", decided=_iso(datetime.now(TZ)))
+    return {"ok": True, "draft": d}
+
+
+def gate_reject_draft(a, g):
+    d = find_pending(g["drafts"], a.id, "草稿")
+    d.update(status="rejected", decided=_iso(datetime.now(TZ)))
+    return {"ok": True}
+
+
+def gate_audit(a, g):
+    return g["audit"][: a.limit]
+
+
+# ---------- 本机 Agent 探测（docs/agent-gate.md「本机 Agent 探测」） ----------
+
+def agent_defs():
+    return json.loads(DATA.read_text(encoding="utf-8"))["gate"]["agents"]
+
+
+def agent_conn(g):
+    """接入状态存在 gate 状态文件里：{id: 它在 wicket mcp --agent 里用的名字，或 None}。"""
+    if "agent_conn" not in g:
+        g["agent_conn"] = {d["id"]: d["connected_as"] for d in agent_defs()}
+    return g["agent_conn"]
+
+
+def agent_row(base, names, g, installed, connected, config_path):
+    """names 是输出的 agent_names；授权按 names 加上 id 本身匹配（断开后旧授权仍算它的，和真 CLI 一致）。"""
+    out_names, names = names, set(names) | {base["id"]}
+    grants = [v for v in map(grant_view, g["grants"]) if v["status"] == "active" and v["agent"] in names]
+    pending = [r for r in g["requests"] if r["status"] == "pending" and r["agent"] in names]
+    used = [a["ts"] for a in g["audit"] if a["agent"] in names]
+    if pending:
+        status = "pending"
+    elif grants:
+        status = "authorized"
+    elif connected is not False:
+        status = "connected"
+    elif installed:
+        status = "not_connected"
+    else:
+        status = "not_installed"
+    return base | {"installed": installed, "connected": connected, "agent_names": out_names,
+                   "config_path": config_path, "status": status, "grants": grants, "pending": pending,
+                   "last_used": max(used) if used else None, "error": None}
+
+
+def gate_agents(a, g):
+    conn = agent_conn(g)
+    home = str(Path.home())
+    agents = []
+    for d in agent_defs():
+        name = conn.get(d["id"])
+        agents.append(agent_row({"id": d["id"], "label": d["label"]}, [name] if name else [], g,
+                                d["installed"], bool(name), d["config"].replace("~", home, 1)))
+    known = {n for x in agents for n in x["agent_names"]} | {d["id"] for d in agent_defs()}
+    names = ({x["agent"] for x in g["grants"]} | {r["agent"] for r in g["requests"] if r["status"] == "pending"}
+             | {x["agent"] for x in g["audit"]}) - known - {"user", ""}
+    others = [agent_row({"id": n, "label": n}, [n], g, None, None, None) for n in sorted(names)]
+    return {"agents": agents, "others": others}
+
+
+def _agent_def(agent_id):
+    d = next((x for x in agent_defs() if x["id"] == agent_id), None)
+    if d is None:
+        raise Fail(f"不认识的 Agent：{agent_id}")
+    return d
+
+
+def _audit_user(g, tool, agent_id):
+    g["audit"].insert(0, {"ts": _iso(datetime.now(TZ)), "agent": "user", "tool": tool, "account": "",
+                          "target": agent_id, "decision": "allow", "grant_id": None, "detail": ""})
+
+
+def gate_connect(a, g):
+    d = _agent_def(a.agent)
+    if not d["installed"]:
+        raise Fail(f"本机没有装 {d['label']}，找不到它的配置文件 {d['config']}")
+    conn = agent_conn(g)
+    if conn.get(d["id"]):
+        raise Fail(f"{d['label']} 已经接入了")
+    conn[d["id"]] = d["id"]
+    _audit_user(g, "agent.connect", d["id"])
+    return {"ok": True, "agent": next(x for x in gate_agents(a, g)["agents"] if x["id"] == d["id"])}
+
+
+def gate_disconnect(a, g):
+    d = _agent_def(a.agent)
+    conn = agent_conn(g)
+    if not conn.get(d["id"]):
+        raise Fail(f"{d['label']} 没有接入")
+    conn[d["id"]] = None
+    _audit_user(g, "agent.disconnect", d["id"])
+    return {"ok": True, "agent": next(x for x in gate_agents(a, g)["agents"] if x["id"] == d["id"])}
+
+
+def cmd_gate(a, data, state):
+    if os.environ.get("FAKE_WICKET_FAIL") == a.gate_cmd:
+        raise Fail("gate 目录 ~/.config/wicket/gate 不可写（FAKE_WICKET_FAIL 模拟）")
+    g = gate_load()
+    result = a.gate_func(a, g)
+    gate_save(g)
+    return result
+
+
+# ---------- digest（docs/digest.md） ----------
+
+FEISHU_HOOK = re.compile(r"^https://open\.(feishu\.cn|larksuite\.com)/open-apis/bot/v2/hook/\S+$")
+WECOM_HOOK = re.compile(r"^https://qyapi\.weixin\.qq\.com/cgi-bin/webhook/send\?key=\S+$")
+
+
+def _digest_title(dt):
+    return f"邮件日报 · {dt.month}月{dt.day}日 周{'一二三四五六日'[dt.weekday()]}"
+
+
+def digest_load():
+    if DIGEST_STATE.exists():
+        try:
+            return json.loads(DIGEST_STATE.read_text(encoding="utf-8"))
+        except ValueError:
+            pass
+    d = json.loads(DATA.read_text(encoding="utf-8"))["digest"]
+    now = datetime.now(TZ).replace(microsecond=0)
+    history = []
+    for h in d["history"]:
+        at = now - timedelta(minutes=h.pop("minutes_ago"))
+        history.append(h | {"at": at.isoformat(), "title": _digest_title(at), "file": f"reports/{at.date()}-{at.strftime('%H%M%S')}.md"})
+    st = {"config": d["config"], "schedule": d["schedule"], "skill": None, "history": history}
+    if os.environ.get("FAKE_WICKET_DIGEST_EMPTY") == "1":
+        c = st["config"]
+        c["channels"] = []
+        c["push"]["enabled"] = False
+        c["triggers"]["daily"]["enabled"] = c["triggers"]["agent_submit"]["enabled"] = False
+        st["schedule"] |= {"installed": False, "loaded": False}
+        st["history"] = []
+    return st
+
+
+def _addr(sender):
+    m = re.search(r"<([^>]+)>", sender)
+    return (m.group(1) if m else sender).lower()
+
+
+def _name(sender):
+    return re.sub(r"\s*<[^>]+>\s*$", "", sender).strip('" ') or sender
+
+
+def _builtin_digest(data, c, hours):
+    def inc(lst, text):
+        return next((x for x in lst if x and x.lower() in text.lower()), None)
+    accts = [a["key"] for a in data["accounts"]] if "*" in c["accounts"] else c["accounts"]
+    pool = [m for m in data["messages"] if m["account"] in accts and m["minutes_ago"] <= hours * 60]
+    muted = [m for m in pool if inc(c["focus"]["mute_senders"], m["sender"])]
+    live = sorted([m for m in pool if m not in muted], key=lambda m: m["minutes_ago"])
+    codes = [m for m in live if m["codes"] or re.search(r"验证码|verification code", m["subject"], re.I)]
+    focus = []
+    for m in live:
+        if m in codes:
+            continue
+        vip = inc(c["focus"]["vip_senders"], _addr(m["sender"])) or inc(c["focus"]["vip_senders"], m["sender"])
+        kw = inc(c["focus"]["keywords"], m["subject"])
+        if vip or kw:
+            focus.append((m, "重要发件人" if vip else f"含「{kw}」"))
+    focus_ms = [m for m, _ in focus]
+    rest = [m for m in live if m not in codes and m not in focus_ms]
+    lines = []
+    if focus:
+        lines.append(f"**重点（{len(focus)}）**")
+        lines += [f"- {_name(m['sender'])}：{m['subject']}（{m['account']} · {why}）" for m, why in focus]
+        lines.append("")
+    if rest:
+        lines.append("**其余摘要**")
+        by = {}
+        for m in rest:
+            by.setdefault(m["account"], []).append(m)
+        for a, ms in by.items():
+            more = " 等" if len(ms) > 3 else ""
+            lines.append(f"- {a} {len(ms)} 封：{'、'.join(_name(m['sender']) for m in ms[:3])}{more}")
+        lines.append("")
+    used = len({m["account"] for m in live})
+    if not live:
+        lines.append(f"过去 {hours} 小时没有新邮件。")
+    else:
+        lines.append(f"**统计**：共 {len(live)} 封，重点 {len(focus)} 封，验证码 {len(codes)} 封，涉及 {used} 个邮箱")
+    now = datetime.now(TZ).replace(microsecond=0)
+    return {"title": _digest_title(now), "markdown": "\n".join(lines), "generated_by": "builtin",
+            "generated_at": now.isoformat(), "window_hours": hours,
+            "stats": {"total": len(live), "focus": len(focus), "accounts": used, "codes": len(codes),
+                      "muted": len(muted)}, "note": ""}
+
+
+def _make_digest(data, c, hours):
+    d = _builtin_digest(data, c, hours)
+    s = c["summarizer"]
+    if s["mode"] != "agent":
+        return d
+    time.sleep(1.2)
+    if s["agent"] == "custom":
+        if not s["command"].strip():
+            return d | {"note": "没有填自定义命令，已改用内置规则"}
+        return d | {"generated_by": "custom"}
+    agents = json.loads(DATA.read_text(encoding="utf-8"))["digest"]["agents"]
+    a = next((x for x in agents if x["id"] == s["agent"]), None)
+    if not a or not a["available"]:
+        return d | {"note": f"本机没有找到 {a['label'] if a else s['agent']}，已改用内置规则"}
+    return d | {"generated_by": a["id"],
+                "markdown": d["markdown"].replace("**其余摘要**", f"**其余摘要**（{a['label']} 整理）")}
+
+
+def _hook_body(kind, raw):
+    try:
+        body = json.loads(raw or "")
+    except ValueError:
+        raise Fail('标准输入应是 JSON：{"url": "...", "secret": "..."}')
+    url = str(body.get("url") or "").strip()
+    if kind == "feishu" and not FEISHU_HOOK.match(url):
+        raise Fail("飞书地址应以 https://open.feishu.cn/open-apis/bot/v2/hook/ 开头")
+    if kind == "wecom" and not WECOM_HOOK.match(url):
+        raise Fail("企业微信地址应以 https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key= 开头")
+    return {"url": url, "secret": str(body.get("secret") or "").strip()}
+
+
+def _merge(target, patch, path=""):
+    for k, v in patch.items():
+        at = f"{path}.{k}" if path else k
+        if k not in target:
+            raise Fail(f"不认识的配置项：{at}")
+        cur = target[k]
+        if isinstance(cur, dict):
+            if not isinstance(v, dict):
+                raise Fail(f"{at} 应该是对象")
+            _merge(cur, v, at)
+        else:
+            if isinstance(cur, list) != isinstance(v, list) or (
+                    not isinstance(cur, list) and type(cur) is not type(v)
+                    and not (isinstance(cur, (int, float)) and isinstance(v, (int, float)) and not isinstance(v, bool))):
+                raise Fail(f"{at} 的类型不对")
+            target[k] = v
+
+
+def _channel(st, cid):
+    ch = next((c for c in st["config"]["channels"] if c["id"] == cid), None)
+    if ch is None:
+        raise Fail(f"找不到推送渠道 {cid}")
+    return ch
+
+
+def _push_all(st, push):
+    if not push:
+        return {"pushed": [], "push_skipped": "这次没有要求推送"}
+    if not st["config"]["push"]["enabled"]:
+        return {"pushed": [], "push_skipped": "推送总开关没开"}
+    chs = [c for c in st["config"]["channels"] if c["enabled"]]
+    if not chs:
+        return {"pushed": [], "push_skipped": "没有启用的推送渠道"}
+    out = []
+    for c in chs:
+        bad = "坏" in c["name"]
+        detail = ("飞书返回 code 19021：签名校验失败" if c["type"] == "feishu"
+                  else "企业微信返回 errcode 93000：webhook 地址无效") if bad else ""
+        out.append({"channel": c["id"], "name": c["name"], "ok": not bad, "detail": detail})
+    return {"pushed": out}
+
+
+def digest_config(a, data, st):
+    custom = st["skill"] is not None
+    agents = json.loads(DATA.read_text(encoding="utf-8"))["digest"]["agents"]
+    return {"config": st["config"], "schedule": st["schedule"],
+            "skill": {"source": "custom" if custom else "default",
+                      "path": "~/.config/wicket/digest-skill.md" if custom else "skills/mail-digest/SKILL.md",
+                      "custom_path": "~/.config/wicket/digest-skill.md"},
+            "agents": agents, "last_run": st["history"][0] if st["history"] else None}
+
+
+def digest_set(a, data, st):
+    try:
+        patch = json.loads(sys.stdin.read() or "")
+    except ValueError:
+        raise Fail("标准输入不是合法的 JSON")
+    if "channels" in patch:
+        raise Fail("推送渠道请用 channel-add / channel-update / channel-remove 修改")
+    nxt = json.loads(json.dumps(st["config"]))
+    _merge(nxt, patch)
+    daily = nxt["triggers"]["daily"]
+    if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", daily["time"]):
+        raise Fail(f"时间格式不对：{daily['time']}，应为 HH:MM")
+    if any(not isinstance(w, int) or not 1 <= w <= 7 for w in daily["weekdays"]):
+        raise Fail("weekdays 只能是 1–7")
+    if not 1 <= nxt["window_hours"] <= 168:
+        raise Fail("window_hours 应在 1–168 之间")
+    st["config"] = nxt
+    return {"ok": True, "config": nxt}
+
+
+def digest_channel_add(a, data, st):
+    name = (a.name or "").strip()
+    if not name:
+        raise Fail("渠道名称不能为空")
+    body = _hook_body(a.type, sys.stdin.read())
+    ch = {"id": "c_" + secrets.token_hex(3), "type": a.type, "name": name, "enabled": True,
+          "signed": a.type == "feishu" and bool(body["secret"])}
+    st["config"]["channels"].append(ch)
+    return {"ok": True, "channel": ch}
+
+
+def digest_channel_update(a, data, st):
+    ch = _channel(st, a.id)
+    if a.name is not None:
+        if not a.name.strip():
+            raise Fail("渠道名称不能为空")
+        ch["name"] = a.name.strip()
+    if a.enabled is not None:
+        ch["enabled"] = a.enabled == "true"
+    raw = "" if sys.stdin.isatty() else sys.stdin.read()
+    if raw.strip():
+        ch["signed"] = ch["type"] == "feishu" and bool(_hook_body(ch["type"], raw)["secret"])
+    return {"ok": True, "channel": ch}
+
+
+def digest_channel_remove(a, data, st):
+    _channel(st, a.id)
+    st["config"]["channels"] = [c for c in st["config"]["channels"] if c["id"] != a.id]
+    return {"ok": True}
+
+
+def digest_channel_test(a, data, st):
+    ch = _channel(st, a.id)
+    time.sleep(0.7)
+    if "坏" in ch["name"]:
+        raise Fail("推送失败：飞书返回 code 19021：签名校验失败，请核对签名密钥" if ch["type"] == "feishu"
+                   else "推送失败：企业微信返回 errcode 93000：webhook 地址无效")
+    return {"ok": True, "channel": ch["id"],
+            "detail": "飞书已收到（code 0）" if ch["type"] == "feishu" else "企业微信已收到（errcode 0）"}
+
+
+def digest_preview(a, data, st):
+    return {"digest": _make_digest(data, st["config"], a.hours or st["config"]["window_hours"])}
+
+
+def digest_run(a, data, st):
+    d = _make_digest(data, st["config"], st["config"]["window_hours"])
+    push = not a.no_push and (a.trigger != "daily" or st["config"]["triggers"]["daily"]["push"])
+    r = _push_all(st, push)
+    st["history"].insert(0, {"at": d["generated_at"], "trigger": a.trigger, "title": d["title"],
+                             "generated_by": d["generated_by"], "note": d["note"], "stats": d["stats"],
+                             "pushed": r["pushed"], "file": f"reports/{d['generated_at'][:10]}-{d['generated_at'][11:19].replace(':', '')}.md"})
+    st.setdefault("reports", {})[st["history"][0]["file"]] = {"title": d["title"], "markdown": d["markdown"]}
+    return {"ok": True, "digest": d} | r
+
+
+def digest_history(a, data, st):
+    return st["history"][:a.limit]
+
+
+def digest_report(a, data, st):
+    """存档的日报正文；种子历史没有存正文，就按当前设置现生成一份顶上。"""
+    if not any(h["file"] == a.file for h in st["history"]):
+        raise Fail(f"不是日报文件：{a.file}")
+    got = st.get("reports", {}).get(a.file)
+    if not got:
+        d = _builtin_digest(data, st["config"], st["config"]["window_hours"])
+        got = {"title": d["title"], "markdown": d["markdown"]}
+    return {"file": a.file} | got
+
+
+def _skill_default():
+    return json.loads(DATA.read_text(encoding="utf-8"))["digest"]["skill_default"]
+
+
+def digest_skill(a, data, st):
+    return {"source": "default" if st["skill"] is None else "custom", "markdown": st["skill"] or _skill_default()}
+
+
+def digest_skill_set(a, data, st):
+    md = sys.stdin.read()
+    if not md.strip():
+        raise Fail("skill 正文不能为空")
+    if len(md.encode()) > 32 * 1024:
+        raise Fail("skill 正文超过 32 KB")
+    st["skill"] = md
+    return {"ok": True, "source": "custom", "markdown": md}
+
+
+def digest_skill_reset(a, data, st):
+    st["skill"] = None
+    return {"ok": True, "source": "default", "markdown": _skill_default()}
+
+
+def digest_schedule(a, data, st):
+    st["schedule"] |= {"installed": a.on, "loaded": a.on}
+    return {"ok": True, "schedule": st["schedule"]}
+
+
+def cmd_digest(a, data, state):
+    if os.environ.get("FAKE_WICKET_FAIL") in ("digest", f"digest-{a.digest_cmd}"):
+        raise Fail("~/.config/wicket/digest.json 不可写（FAKE_WICKET_FAIL 模拟）")
+    st = digest_load()
+    result = a.digest_func(a, data, st)
+    DIGEST_STATE.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+    return result
+
+
+# ---------- alias（转发地址，docs/agent-mail-and-aliases.md） ----------
+
+def _alias_find(st, address):
+    x = next((x for x in st["items"] if x["address"] == (address or "").strip().lower()), None)
+    if x is None:
+        raise Fail(f"找不到转发地址 {address}")
+    return x
+
+
+def _alias_sync(st):
+    src = _raw()["aliases"]
+    old = {x["address"]: x for x in st["items"]}
+    fresh = [x | {"label": old.get(x["address"], x)["label"]} for x in src["items"]]
+    seen = {x["address"] for x in fresh}
+    st["items"] = fresh + [x for x in st["items"] if x.get("source") == "manual" and x["address"] not in seen]
+    st["synced_at"] = _now_iso()
+    return {"ok": True, "synced_at": st["synced_at"], "aliases": st["items"], "skipped": src["skipped"]}
+
+
+def alias_status(a, data, st):
+    return {"connected": st["connected"], "auth": st["auth"], "synced_at": st["synced_at"],
+            "count": len(st["items"]), "zones": sorted({x["zone"] for x in st["items"]}),
+            "wrangler": st["wrangler"] | {"install_hint": data["aliases"]["wrangler_install_hint"]}}
+
+
+def alias_login(a, data, st):
+    if not st["wrangler"]["installed"]:
+        raise Fail(f'本机没有找到 wrangler，先运行：{data["aliases"]["wrangler_install_hint"]}')
+    st["login_at"] = time.time()
+    return {"ok": True, "url": data["aliases"]["login_url"]}
+
+
+def alias_connect(a, data, st):
+    if a.wrangler:
+        if not st["wrangler"]["logged_in"]:
+            raise Fail("还没有用 Cloudflare 账号授权，先运行 wicket alias login")
+        time.sleep(2.5)
+        st.update(connected=True, auth="wrangler")
+        return _alias_sync(st)
+    token = sys.stdin.readline().strip()
+    if not token:
+        raise Fail("没有收到 Token（应从标准输入传一行）")
+    time.sleep(1.2)
+    if token == "bad":
+        raise Fail("Cloudflare 不认这个 Token：Invalid API Token（code 1000）")
+    if token == "noperm":
+        raise Fail("Token 权限不够：需要 Zone → Zone → Read 和 Zone → Email Routing Rules → Read")
+    st.update(connected=True, auth="token")
+    return _alias_sync(st)
+
+
+def alias_sync(a, data, st):
+    if not st["connected"]:
+        raise Fail("还没有连接 Cloudflare，先运行 wicket alias connect")
+    time.sleep(0.9)
+    return _alias_sync(st)
+
+
+def alias_list(a, data, st):
+    return [x for x in st["items"] if not a.account or x["target"] == a.account]
+
+
+def alias_label(a, data, st):
+    x = _alias_find(st, a.address)
+    x["label"] = a.label.strip()
+    return {"ok": True, "alias": x}
+
+
+def alias_add(a, data, st):
+    addr = a.address.strip().lower()
+    if not re.match(r"^[^\s@*]+@[^\s@]+\.[^\s@]+$", addr):
+        raise Fail(f"转发地址无效：{a.address}")
+    if not any(x["key"] == a.target and x["channel"] == "imap" for x in data["accounts"]):
+        raise Fail(f"找不到账号 {a.target}")
+    if any(x["address"] == addr for x in st["items"]):
+        raise Fail(f"{addr} 已经登记过了")
+    x = {"address": addr, "zone": addr.split("@")[1], "target": a.target, "action": "forward", "enabled": True,
+         "catch_all": False, "label": (a.label or "").strip(), "source": "manual"}
+    st["items"].append(x)
+    return {"ok": True, "alias": x}
+
+
+def alias_remove(a, data, st):
+    x = _alias_find(st, a.address)
+    if x.get("source") != "manual":
+        raise Fail(f'{x["address"]} 是从 Cloudflare 同步来的，请到 Cloudflare 里删这条规则')
+    st["items"].remove(x)
+    return {"ok": True}
+
+
+def alias_disconnect(a, data, st):
+    st.update(connected=False, auth="")
+    return {"ok": True}
+
+
+def cmd_alias(a, data, state):
+    if os.environ.get("FAKE_WICKET_FAIL") in ("alias", f"alias-{a.alias_cmd}"):
+        raise Fail("~/.config/wicket/aliases.json 不可写（FAKE_WICKET_FAIL 模拟）")
+    st = alias_load()
+    result = a.alias_func(a, data, st)
+    alias_save(st)
+    return result
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="wicket")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def add(name, func):
+        sp = sub.add_parser(name)
+        sp.add_argument("--json", action="store_true")
+        sp.set_defaults(func=func)
+        return sp
+
+    add("accounts", cmd_accounts)
+    sp = add("list", cmd_list)
+    sp.add_argument("--alias")
+    sp.add_argument("--account"); sp.add_argument("--folder", default="INBOX")
+    sp.add_argument("--limit", type=int, default=10)
+    sp = add("search", cmd_search)
+    sp.add_argument("--alias")
+    sp.add_argument("--account"); sp.add_argument("--query", required=True)
+    sp.add_argument("--scope", choices=["subject", "sender", "body"], default="subject")
+    sp.add_argument("--folder", default="INBOX"); sp.add_argument("--limit", type=int, default=20)
+    for name, func in (("read", cmd_read), ("mark", cmd_mark)):
+        sp = add(name, func)
+        sp.add_argument("--account", required=True); sp.add_argument("--uid")
+        sp.add_argument("--id", type=int); sp.add_argument("--folder", default="INBOX")
+        if name == "read":
+            sp.add_argument("--max-chars", type=int, default=4000)
+        else:
+            g = sp.add_mutually_exclusive_group(required=True)
+            g.add_argument("--read", dest="read", action="store_true")
+            g.add_argument("--unread", dest="read", action="store_false")
+    sp = add("stats", cmd_stats)
+    sp.add_argument("--account"); sp.add_argument("--folder", default="INBOX")
+    sp = add("codes", cmd_codes)
+    sp.add_argument("--account"); sp.add_argument("--query", default="验证码")
+    sp.add_argument("--folder", default="INBOX"); sp.add_argument("--limit", type=int, default=3)
+    sp = add("send", cmd_send)
+    sp.add_argument("--from", dest="sender", required=True); sp.add_argument("--to", required=True)
+    sp.add_argument("--cc"); sp.add_argument("--subject", required=True)
+    sp.add_argument("--body"); sp.add_argument("--body-file"); sp.add_argument("--yes", action="store_true")
+
+    gp = sub.add_parser("gate")
+    gp.set_defaults(func=cmd_gate)
+    gsub = gp.add_subparsers(dest="gate_cmd", required=True)
+
+    def gadd(name, func, with_id=False):
+        sp = gsub.add_parser(name)
+        sp.add_argument("--json", action="store_true")
+        if with_id:
+            sp.add_argument("id")
+        sp.set_defaults(gate_func=func)
+        return sp
+
+    gadd("status", gate_status)
+    gadd("approve", gate_approve, True).add_argument("--hours", type=int)
+    gadd("deny", gate_deny, True)
+    sp = gadd("grant", gate_grant)
+    sp.add_argument("--agent", required=True); sp.add_argument("--accounts", required=True)
+    sp.add_argument("--actions", required=True); sp.add_argument("--hours", type=int, default=24)
+    sp.add_argument("--sender"); sp.add_argument("--subject"); sp.add_argument("--recipient")
+    gadd("revoke", gate_revoke, True)
+    gadd("grants", gate_grants)
+    gadd("send-draft", gate_send_draft, True)
+    gadd("reject-draft", gate_reject_draft, True)
+    gadd("audit", gate_audit).add_argument("--limit", type=int, default=200)
+    gadd("agents", gate_agents)
+    gadd("connect", gate_connect).add_argument("--agent", required=True)
+    gadd("disconnect", gate_disconnect).add_argument("--agent", required=True)
+    ap = sub.add_parser("account")
+    ap.set_defaults(func=cmd_account)
+    asub = ap.add_subparsers(dest="account_cmd", required=True)
+
+    def aadd(name, func, with_email=True):
+        sp = asub.add_parser(name)
+        sp.add_argument("--json", action="store_true")
+        if with_email:
+            sp.add_argument("--email", required=True)
+        sp.set_defaults(account_func=func)
+        return sp
+
+    aadd("providers", account_providers, with_email=False)
+    aadd("discover", account_discover, with_email=False)
+    sp = aadd("add", account_add)
+    sp.add_argument("--provider", choices=["gmail", "163", "126", "qq"]); sp.add_argument("--display")
+    aadd("test", account_test)
+    aadd("remove", account_remove)
+    aadd("agently-status", agently_status, with_email=False).add_argument("--show", action="store_true")
+    aadd("agently-login", agently_login, with_email=False)
+    aadd("agently-logout", agently_logout, with_email=False)
+
+    lp = sub.add_parser("alias")
+    lp.set_defaults(func=cmd_alias)
+    lsub = lp.add_subparsers(dest="alias_cmd", required=True)
+
+    def ladd(name, func):
+        sp = lsub.add_parser(name)
+        sp.add_argument("--json", action="store_true")
+        sp.set_defaults(alias_func=func)
+        return sp
+
+    ladd("status", alias_status)
+    ladd("login", alias_login)
+    ladd("connect", alias_connect).add_argument("--wrangler", action="store_true")
+    ladd("sync", alias_sync)
+    ladd("list", alias_list).add_argument("--account")
+    sp = ladd("label", alias_label)
+    sp.add_argument("--address", required=True); sp.add_argument("--label", required=True)
+    sp = ladd("add", alias_add)
+    sp.add_argument("--address", required=True); sp.add_argument("--target", required=True); sp.add_argument("--label")
+    ladd("remove", alias_remove).add_argument("--address", required=True)
+    ladd("disconnect", alias_disconnect)
+
+    tp = sub.add_parser("totp")
+    tp.set_defaults(func=cmd_totp)
+    tsub = tp.add_subparsers(dest="totp_cmd", required=True)
+
+    def tadd(name, func):
+        sp = tsub.add_parser(name)
+        sp.add_argument("--json", action="store_true")
+        sp.set_defaults(totp_func=func)
+        return sp
+
+    tadd("list", totp_list)
+    tadd("codes", totp_codes).add_argument("--id")
+    sp = tadd("add", totp_add)
+    sp.add_argument("--issuer"); sp.add_argument("--account")
+    for name, func in (("rename", totp_rename), ("remove", totp_remove)):
+        sp = tadd(name, func)
+        sp.add_argument("--id", required=True)
+        if name == "rename":
+            sp.add_argument("--issuer"); sp.add_argument("--account")
+
+    dp = sub.add_parser("digest")
+    dp.set_defaults(func=cmd_digest)
+    dsub = dp.add_subparsers(dest="digest_cmd", required=True)
+
+    def dadd(name, func):
+        sp = dsub.add_parser(name)
+        sp.add_argument("--json", action="store_true")
+        sp.set_defaults(digest_func=func)
+        return sp
+
+    dadd("config", digest_config)
+    dadd("set", digest_set)
+    sp = dadd("channel-add", digest_channel_add)
+    sp.add_argument("--type", required=True, choices=["feishu", "wecom"]); sp.add_argument("--name", required=True)
+    sp = dadd("channel-update", digest_channel_update)
+    sp.add_argument("--id", required=True); sp.add_argument("--name")
+    sp.add_argument("--enabled", choices=["true", "false"])
+    dadd("channel-remove", digest_channel_remove).add_argument("--id", required=True)
+    dadd("channel-test", digest_channel_test).add_argument("--id", required=True)
+    dadd("preview", digest_preview).add_argument("--hours", type=int)
+    sp = dadd("run", digest_run)
+    sp.add_argument("--trigger", choices=["manual", "daily"], default="manual")
+    sp.add_argument("--no-push", action="store_true")
+    dadd("history", digest_history).add_argument("--limit", type=int, default=20)
+    dadd("report", digest_report).add_argument("--file", required=True)
+    dadd("skill", digest_skill)
+    dadd("skill-set", digest_skill_set)
+    dadd("skill-reset", digest_skill_reset)
+    g = dadd("schedule", digest_schedule).add_mutually_exclusive_group(required=True)
+    g.add_argument("--on", dest="on", action="store_true")
+    g.add_argument("--off", dest="on", action="store_false")
+    return p
+
+
+def main(argv=None):
+    raw = sys.argv[1:] if argv is None else argv
+    if raw and raw[0] == "contacts":
+        # 通讯录直接用真脚本，数据放临时目录（FAKE_WICKET_CONTACTS 可改），不碰 ~/.config/wicket
+        real = Path(__file__).resolve().parents[2] / "scripts" / "wicket-contacts"
+        os.environ.setdefault("WICKET_CONTACTS_CONFIG", os.environ.get(
+            "FAKE_WICKET_CONTACTS", str(Path(tempfile.gettempdir()) / "fake-wicket-contacts.json")))
+        os.execv(sys.executable, [sys.executable, str(real), *raw[1:]])
+    args = parser().parse_args(argv)
+    time.sleep(float(os.environ.get("FAKE_WICKET_DELAY", "0.3")))
+    try:
+        if os.environ.get("FAKE_WICKET_FAIL") == args.cmd == "gate":
+            raise Fail("gate 目录 ~/.config/wicket/gate 不可写（FAKE_WICKET_FAIL 模拟）")
+        if os.environ.get("FAKE_WICKET_FAIL") == args.cmd not in ("totp", "digest", "alias"):
+            raise Fail("连接 imap.gmail.com:993 超时（FAKE_WICKET_FAIL 模拟）")
+        data, state = load()
+        result = args.func(args, data, state)
+    except Fail as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

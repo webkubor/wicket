@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "providers": [
+    {
+      "id": "catchmail",
+      "name": "Catchmail",
+      "domains": ["catchmail.io", "mailistry.com", "zeppost.com"],
+      "api": "catchmail-v1",
+      "api_base": "https://api.catchmail.io",
+      "web": "https://catchmail.io/",
+      "retention_days": 7,
+      "public": true,
+      "summary": "随手生成地址，Wicket 里直接看信、复制验证码；有官方接口，Agent 也能读"
+    },
+    {
+      "id": "yopmail",
+      "name": "YOPmail",
+      "domains": ["yopmail.com"],
+      "api": null,
+      "web": "https://yopmail.com/?login={name}",
+      "retention_days": 8,
+      "public": true,
+      "summary": "只提供入口：没有接口，信要在浏览器里看"
+    }
+  ]
+}

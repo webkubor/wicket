@@ -1,0 +1,819 @@
+#!/usr/bin/env python3
+"""wicket-totp：Wicket 内置的身份验证器（TOTP 动态码，和 Google Authenticator 算法一致）。
+
+`wicket totp <list|codes|add|rename|remove|site|icon> --json`，契约见 docs/totp.md。
+
+- 密钥存 macOS 登录钥匙串（服务名 wicket-totp，账户名 = 条目 id），只在算码时读，不出本进程。
+- 条目信息（不含密钥）存 ~/.config/wicket/totp.json，权限 600。
+- 密钥和链接只从 stdin 读，不进命令参数（`ps` 看得见参数）。
+- 图标：给条目填站点地址后，从本机直接去那个站点取它自己的图标（内网站点也行），存 ~/.config/wicket/totp-icons/；
+  不经任何第三方图标服务，免得把「我在用哪些服务」报给外面。
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import fcntl
+import hashlib
+import hmac
+import json
+import re
+import os
+import secrets
+import shutil
+import ssl
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from contextlib import contextmanager
+from datetime import datetime
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, unquote, urljoin, urlparse
+
+KEYCHAIN_SERVICE = "wicket-totp"
+SECURITY_BIN = "/usr/bin/security"
+ALGORITHMS = {"SHA1": hashlib.sha1, "SHA256": hashlib.sha256, "SHA512": hashlib.sha512}
+MAX_INPUT = 64 * 1024
+
+
+class TotpError(Exception):
+    pass
+
+
+# ---------- 算码 ----------
+
+def b32decode(text: str) -> bytes:
+    """宽松的 Base32：去掉空格、短横线、末尾的 =，大小写都认，自己补齐 padding。"""
+    clean = "".join(text.split()).replace("-", "").rstrip("=").upper()
+    if not clean:
+        raise TotpError("密钥是空的")
+    try:
+        data = base64.b32decode(clean + "=" * (-len(clean) % 8))
+    except (ValueError, base64.binascii.Error):
+        raise TotpError("密钥格式不对，应该是一串字母和 2-7 的数字") from None
+    if len(data) < 10:
+        raise TotpError("密钥太短，可能没复制完整")
+    return data
+
+
+def b32encode(data: bytes) -> str:
+    return base64.b32encode(data).decode().rstrip("=")
+
+
+def hotp(key: bytes, counter: int, digits: int = 6, algorithm: str = "SHA1") -> str:
+    digest = hmac.new(key, struct.pack(">Q", counter), ALGORITHMS[algorithm]).digest()
+    offset = digest[-1] & 0x0F
+    value = struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF
+    return str(value % (10 ** digits)).zfill(digits)
+
+
+def totp_at(key: bytes, now: float, digits: int = 6, period: int = 30, algorithm: str = "SHA1") -> dict:
+    step = int(now // period)
+    return {
+        "code": hotp(key, step, digits, algorithm),
+        "next": hotp(key, step + 1, digits, algorithm),
+        "period": period,
+        "expires_at": (step + 1) * period,
+    }
+
+
+# ---------- 解析输入 ----------
+
+def _entry(secret: bytes, issuer: str, account: str, digits: int = 6, period: int = 30,
+           algorithm: str = "SHA1") -> dict:
+    return {"secret": secret, "issuer": issuer.strip(), "account": account.strip(),
+            "digits": digits, "period": period, "algorithm": algorithm}
+
+
+def _label(issuer: str, account: str) -> str:
+    return " / ".join(x for x in (issuer, account) if x) or "未命名"
+
+
+def parse_otpauth(uri: str) -> dict:
+    u = urlparse(uri.strip())
+    if u.scheme.lower() != "otpauth":
+        raise TotpError("不是 otpauth:// 链接")
+    kind = u.netloc.lower()
+    label = unquote(u.path.lstrip("/"))
+    q = {k.lower(): v[0] for k, v in parse_qs(u.query, keep_blank_values=True).items()}
+    issuer = q.get("issuer", "")
+    account = label
+    if ":" in label:
+        prefix, account = label.split(":", 1)
+        issuer = issuer or prefix
+    if kind == "hotp":
+        raise _Skip(_label(issuer, account.strip()), "计数器型（HOTP）的不支持")
+    if kind != "totp":
+        raise TotpError(f"不认识的类型 {kind}")
+    if "secret" not in q:
+        raise TotpError("链接里没有 secret")
+    algorithm = (q.get("algorithm") or "SHA1").upper()
+    if algorithm not in ALGORITHMS:
+        raise TotpError(f"不支持的算法 {algorithm}")
+    try:
+        digits = int(q.get("digits") or 6)
+        period = int(q.get("period") or 30)
+    except ValueError:
+        raise TotpError("digits 或 period 不是数字") from None
+    if digits not in (6, 7, 8) or not 10 <= period <= 300:
+        raise TotpError("digits 或 period 超出范围")
+    return _entry(b32decode(q["secret"]), issuer, account, digits, period, algorithm)
+
+
+class _Skip(Exception):
+    def __init__(self, label: str, reason: str):
+        super().__init__(reason)
+        self.label, self.reason = label, reason
+
+
+def _varint(buf: bytes, i: int) -> tuple[int, int]:
+    shift = result = 0
+    while True:
+        if i >= len(buf):
+            raise TotpError("迁移数据被截断了")
+        b = buf[i]
+        i += 1
+        result |= (b & 0x7F) << shift
+        if not b & 0x80:
+            return result, i
+        shift += 7
+        if shift > 63:
+            raise TotpError("迁移数据格式不对")
+
+
+def _fields(buf: bytes):
+    """最小的 protobuf 读取：只认 varint(0) 和 length-delimited(2)。"""
+    i = 0
+    while i < len(buf):
+        key, i = _varint(buf, i)
+        num, wire = key >> 3, key & 7
+        if wire == 0:
+            val, i = _varint(buf, i)
+        elif wire == 2:
+            n, i = _varint(buf, i)
+            if i + n > len(buf):
+                raise TotpError("迁移数据被截断了")
+            val, i = buf[i:i + n], i + n
+        else:
+            raise TotpError("迁移数据格式不对")
+        yield num, val
+
+
+MIGRATION_ALG = {0: "SHA1", 1: "SHA1", 2: "SHA256", 3: "SHA512"}
+MIGRATION_DIGITS = {0: 6, 1: 6, 2: 8}
+
+
+def parse_migration(uri: str) -> list[dict | _Skip]:
+    """Google Authenticator「转移账号」导出：otpauth-migration://offline?data=<base64 protobuf>。"""
+    u = urlparse(uri.strip())
+    # 不用 parse_qs：它会把 base64 里的 + 当成空格
+    data = next((unquote(part[5:]) for part in u.query.split("&") if part.startswith("data=")), "")
+    if not data:
+        raise TotpError("迁移链接里没有 data")
+    try:
+        data = data.replace(" ", "+").replace("-", "+").replace("_", "/").rstrip("=")
+        raw = base64.b64decode(data + "=" * (-len(data) % 4), validate=True)
+    except (ValueError, base64.binascii.Error):
+        raise TotpError("迁移数据不是有效的 base64") from None
+    out: list[dict | _Skip] = []
+    for num, val in _fields(raw):
+        if num != 1 or not isinstance(val, bytes):
+            continue
+        p = {"secret": b"", "name": "", "issuer": "", "alg": 0, "digits": 0, "type": 0}
+        for n, v in _fields(val):
+            if n == 1:
+                p["secret"] = v
+            elif n == 2:
+                p["name"] = v.decode("utf-8", "replace")
+            elif n == 3:
+                p["issuer"] = v.decode("utf-8", "replace")
+            elif n == 4:
+                p["alg"] = v
+            elif n == 5:
+                p["digits"] = v
+            elif n == 6:
+                p["type"] = v
+        issuer, account = p["issuer"], p["name"]
+        if ":" in account and not issuer:
+            issuer, account = account.split(":", 1)
+        elif issuer and account.startswith(issuer + ":"):
+            account = account[len(issuer) + 1:]
+        label = _label(issuer, account.strip())
+        if p["type"] == 1:
+            out.append(_Skip(label, "计数器型（HOTP）的不支持"))
+        elif p["alg"] not in MIGRATION_ALG or p["digits"] not in MIGRATION_DIGITS:
+            out.append(_Skip(label, "算法或位数不支持"))
+        elif len(p["secret"]) < 10:
+            out.append(_Skip(label, "密钥太短"))
+        else:
+            out.append(_entry(p["secret"], issuer, account, MIGRATION_DIGITS[p["digits"]], 30,
+                              MIGRATION_ALG[p["alg"]]))
+    if not out:
+        raise TotpError("迁移数据里没有账号")
+    return out
+
+
+LINK_RE = re.compile(r"otpauth(?:-migration)?://[^\s\"'<>]+", re.IGNORECASE)
+
+
+def _parse_link(link: str) -> list[dict | _Skip]:
+    if link.lower().startswith("otpauth-migration://"):
+        return parse_migration(link)
+    try:
+        return [parse_otpauth(link)]
+    except _Skip as skip:
+        return [skip]
+
+
+def _parse_many(links: list[str]) -> list[dict | _Skip]:
+    """导出文件里的多条链接：一条坏了只跳过这一条，不影响其余的。"""
+    out: list[dict | _Skip] = []
+    for n, link in enumerate(links, 1):
+        try:
+            out.extend(_parse_link(link))
+        except TotpError as exc:
+            label = unquote(urlparse(link).path.lstrip("/")) or f"第 {n} 条"
+            out.append(_Skip(label, str(exc)))
+    return out
+
+
+def _json_entries(text: str) -> list[dict | _Skip] | None:
+    """Aegis / 2FAS / Bitwarden 等未加密 JSON 导出：找带 secret 的对象。认不出就返回 None。"""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    out: list[dict | _Skip] = []
+
+    def walk(node, parent=None):
+        if isinstance(node, dict):
+            sec = node.get("secret")
+            if isinstance(sec, str) and sec.strip():
+                ctx = parent if isinstance(parent, dict) else {}
+                otp = node.get("otp") if isinstance(node.get("otp"), dict) else {}
+                issuer = str(node.get("issuer") or otp.get("issuer") or ctx.get("issuer") or node.get("name") or "")
+                account = str(node.get("account") or otp.get("account") or ctx.get("name") or node.get("label") or "")
+                if issuer == account:
+                    account = ""
+                kind = str(ctx.get("type") or node.get("type") or otp.get("tokenType") or "totp").lower()
+                label = _label(issuer.strip(), account.strip())
+                if kind not in ("totp", ""):
+                    out.append(_Skip(label, f"{kind.upper()} 类型不支持"))
+                    return
+                try:
+                    digits = int(node.get("digits") or otp.get("digits") or 6)
+                    period = int(node.get("period") or otp.get("period") or 30)
+                    alg = str(node.get("algo") or node.get("algorithm") or otp.get("algorithm") or "SHA1").upper()
+                    if alg not in ALGORITHMS or digits not in (6, 7, 8) or not 10 <= period <= 300:
+                        raise TotpError("参数不支持")
+                    out.append(_entry(b32decode(sec), issuer.strip(), account.strip(), digits, period, alg))
+                except (TotpError, ValueError) as exc:
+                    out.append(_Skip(label, str(exc)))
+                return
+            for v in node.values():
+                walk(v, node)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v, parent)
+
+    walk(data)
+    return out or None
+
+
+def parse_input(text: str, issuer: str | None, account: str | None) -> list[dict | _Skip]:
+    text = text.strip()
+    if not text:
+        raise TotpError("没有收到密钥或链接")
+    links = [m.group(0).replace("\\u0026", "&").replace("\\/", "/").rstrip(".,;)]}")
+             for m in LINK_RE.finditer(text)]
+    if len(links) == 1 and text.lower().startswith("otpauth") and len(text.split()) == 1:
+        items = _parse_link(links[0])
+    elif links:
+        items = _parse_many(links)
+    elif text.lstrip().startswith(("{", "[")):
+        items = _json_entries(text)
+        if items is None:
+            raise TotpError("这个文件里没找到动态码：要么是加密的导出（先在原 App 里导出成未加密的），要么格式不认识")
+    else:
+        if not (issuer or "").strip():
+            raise TotpError("直接填密钥时要写服务名（--issuer）")
+        items = [_entry(b32decode(text), issuer or "", account or "")]
+    # 单个条目时，命令行给的名字覆盖链接里的
+    if len(items) == 1 and isinstance(items[0], dict):
+        if issuer and issuer.strip():
+            items[0]["issuer"] = issuer.strip()
+        if account is not None and account.strip():
+            items[0]["account"] = account.strip()
+    for it in items:
+        if isinstance(it, dict) and not it["issuer"] and not it["account"]:
+            it["issuer"] = "未命名"
+    return items
+
+
+# ---------- 存储 ----------
+
+def config_path() -> Path:
+    env = os.environ.get("WICKET_TOTP_CONFIG")
+    return Path(env).expanduser() if env else Path.home() / ".config" / "wicket" / "totp.json"
+
+
+def load_items() -> list[dict]:
+    path = config_path()
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise TotpError(f"读不了 {path}") from None
+    return data.get("items", []) if isinstance(data, dict) else []
+
+
+def save_items(items: list[dict]) -> None:
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump({"version": 1, "items": items}, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+@contextmanager
+def locked():
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_suffix(".lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def keychain_write(item_id: str, secret_b32: str, label: str) -> None:
+    """走 `security -i` 从 stdin 下命令，密钥不进进程参数；security 的输出整个丢掉。"""
+    label = label.replace("\n", " ").replace("\r", " ")
+    command = (f"add-generic-password -U -s {KEYCHAIN_SERVICE} -a {_quote(item_id)} "
+               f"-l {_quote('Wicket 动态码 ' + label)} -w {_quote(secret_b32)}\n")
+    try:
+        proc = subprocess.run([SECURITY_BIN, "-i"], input=command, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise TotpError(f"写入钥匙串失败（{type(exc).__name__}）") from None
+    if proc.returncode != 0:
+        raise TotpError(f"写入钥匙串失败（退出码 {proc.returncode}）")
+
+
+def keychain_read(item_id: str) -> bytes:
+    # 新服务名读不到时再看改名前的 mailctl-totp（wicket migrate 没迁成功的条目）
+    for service in (KEYCHAIN_SERVICE, "mailctl-totp"):
+        try:
+            proc = subprocess.run([SECURITY_BIN, "find-generic-password", "-s", service,
+                                   "-a", item_id, "-w"], stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise TotpError(f"读取钥匙串失败（{type(exc).__name__}）") from None
+        if proc.returncode == 0 and proc.stdout.strip():
+            break
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise TotpError("钥匙串里找不到这个密钥，请删掉后重新添加")
+    return b32decode(proc.stdout.strip())
+
+
+def keychain_delete(item_id: str) -> bool:
+    try:
+        proc = subprocess.run([SECURITY_BIN, "delete-generic-password", "-s", KEYCHAIN_SERVICE,
+                               "-a", item_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return proc.returncode == 0
+
+
+def fingerprint(secret: bytes) -> str:
+    """去重用：密钥的哈希前缀，不可逆，不含密钥本身。"""
+    return hashlib.sha256(b"wicket-totp\0" + secret).hexdigest()[:16]
+
+
+PUBLIC_KEYS = ("id", "issuer", "account", "digits", "period", "algorithm", "added")
+
+
+def public(item: dict) -> dict:
+    out = {k: item.get(k) for k in PUBLIC_KEYS}
+    out["site"] = item.get("site") or ""
+    out["icon"] = icon_data_uri(item)
+    out["icon_source"] = item.get("icon_source") or "" if out["icon"] else ""
+    return out
+
+
+# ---------- 图标 ----------
+
+ICON_MAX = 256 * 1024       # 存下来的图标上限
+PAGE_MAX = 1024 * 1024      # 站点首页最多读这么多
+ICON_MIME = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "ico": "image/x-icon",
+             "webp": "image/webp", "svg": "image/svg+xml"}
+USER_AGENT = "Mozilla/5.0 (Macintosh) Wicket"
+
+
+def icon_dir() -> Path:
+    return config_path().parent / "totp-icons"
+
+
+def sniff_image(data: bytes) -> str | None:
+    """按文件头认图片格式；认不出（比如站点回了一个 HTML 错误页）返回 None。"""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif"
+    if data[:4] == b"\x00\x00\x01\x00":
+        return "ico"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    head = data[:2048].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    if (head.startswith(b"<svg") or head.startswith(b"<?xml") or head.startswith(b"<!doctype svg")) and b"<svg" in data[:4096].lower():
+        return "svg"
+    return None
+
+
+def icon_data_uri(item: dict) -> str:
+    name = item.get("icon_file")
+    if not name or "/" in name:
+        return ""
+    try:
+        data = (icon_dir() / name).read_bytes()
+    except OSError:
+        return ""
+    kind = sniff_image(data)
+    if not kind or len(data) > ICON_MAX:
+        return ""
+    return f"data:{ICON_MIME[kind]};base64,{base64.b64encode(data).decode()}"
+
+
+def _drop_icon(item: dict) -> None:
+    name = item.pop("icon_file", None)
+    item.pop("icon_source", None)
+    if name and "/" not in name:
+        try:
+            (icon_dir() / name).unlink()
+        except OSError:
+            pass
+
+
+def _store_icon(item: dict, data: bytes, source: str) -> None:
+    kind = sniff_image(data)
+    if not kind:
+        raise TotpError("这不是图片（支持 PNG / JPG / GIF / ICO / WebP / SVG）")
+    if len(data) > ICON_MAX:
+        raise TotpError(f"图片太大（上限 {ICON_MAX // 1024} KB），换一张小一点的")
+    _drop_icon(item)
+    icon_dir().mkdir(parents=True, exist_ok=True)
+    name = f"{item['id']}.{kind}"
+    fd = os.open(icon_dir() / name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    item["icon_file"], item["icon_source"] = name, source
+
+
+def normalize_site(url: str) -> str:
+    url = url.strip()
+    if not url:
+        return ""
+    if "://" not in url:
+        if re.match(r"^[a-zA-Z][\w+.\-]*:(?!\d)", url):  # javascript: / mailto: 这类不是网址
+            raise TotpError("站点地址不对：填网址，比如 gitlab.example.com 或 http://192.0.2.10:8080")
+        url = "https://" + url
+    parts = urlparse(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
+        raise TotpError("站点地址不对：填网址，比如 gitlab.example.com 或 http://192.0.2.10:8080")
+    return url
+
+
+class _CertError(TotpError):
+    pass
+
+
+def http_fetch(url: str, limit: int, insecure: bool = False, timeout: int = 12) -> tuple[bytes, str]:
+    """GET 一次，返回 (内容, 跳转后的最终地址)。urllib 的 TLS 在部分 Python 上会断，退到 curl。"""
+    ctx = ssl.create_default_context()
+    if insecure:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"})
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            final = resp.geturl()
+            if urlparse(final).scheme not in ("http", "https"):
+                raise TotpError("站点跳到了不是网页的地址")
+            return resp.read(limit + 1)[:limit + 1], final
+    except urllib.error.HTTPError as exc:
+        raise TotpError(f"站点返回 {exc.code}") from None
+    except (urllib.error.URLError, OSError, ssl.SSLError) as exc:
+        reason = getattr(exc, "reason", exc)
+        if isinstance(reason, ssl.SSLCertVerificationError):
+            raise _CertError("站点证书不受信任（内网自签证书常见）；确认是自己的站点后可以忽略证书再取") from None
+    curl = shutil.which("curl") or "/usr/bin/curl"
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "body"
+        cfg = f'url = {_quote(url)}\nuser-agent = {_quote(USER_AGENT)}\n'
+        args = [curl, "-sS", "-L", "--max-redirs", "5", "--proto", "=http,https", "--proto-redir", "=http,https",
+                "--max-time", str(timeout), "--max-filesize", str(limit), "-f", "-o", str(out),
+                "-w", "%{url_effective}", "-K", "-"]
+        if insecure:
+            args.insert(1, "-k")
+        try:
+            proc = subprocess.run(args, input=cfg.encode(), capture_output=True, timeout=timeout + 5)
+        except (OSError, subprocess.TimeoutExpired):
+            raise TotpError("连不上这个站点") from None
+        if proc.returncode == 60:
+            raise _CertError("站点证书不受信任（内网自签证书常见）；确认是自己的站点后可以忽略证书再取")
+        if proc.returncode == 22:
+            raise TotpError("站点返回了错误页")
+        if proc.returncode == 63:
+            raise TotpError("内容太大")
+        if proc.returncode != 0 or not out.exists():
+            raise TotpError("连不上这个站点")
+        return out.read_bytes()[:limit + 1], proc.stdout.decode("utf-8", "replace").strip() or url
+
+
+class _IconLinks(HTMLParser):
+    """从首页里找 <link rel="icon" …> 这类声明，以及 <base href>。"""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.found: list[tuple[int, str]] = []
+        self.base = ""
+
+    def handle_starttag(self, tag, attrs):
+        a = {k.lower(): (v or "") for k, v in attrs}
+        if tag == "base" and a.get("href") and not self.base:
+            self.base = a["href"]
+        if tag != "link" or not a.get("href"):
+            return
+        rel = a.get("rel", "").lower().split()
+        if "apple-touch-icon" in rel or "apple-touch-icon-precomposed" in rel:
+            score = 300
+        elif "icon" in rel:
+            score = 100
+        else:
+            return
+        sizes = [int(m) for m in re.findall(r"(\d+)x\d+", a.get("sizes", "").lower())]
+        href = a["href"].strip()
+        if a.get("type", "").lower() == "image/svg+xml" or href.lower().split("?")[0].endswith(".svg"):
+            score = 400  # 矢量图放多大都清楚
+        elif sizes:
+            best = max(sizes)
+            score += min(best, 256) if best >= 32 else -50
+        self.found.append((score, href))
+
+
+def fetch_site_icon(site: str, insecure: bool = False) -> bytes:
+    """去站点首页找它声明的图标，挑最清楚的一个；都没有就试 /favicon.ico。"""
+    candidates: list[str] = []
+    base = site
+    try:
+        page, base = http_fetch(site, PAGE_MAX, insecure)
+        parser = _IconLinks()
+        try:
+            parser.feed(page[:PAGE_MAX].decode("utf-8", "replace"))
+        except Exception:  # noqa: BLE001  页面写得再烂也不该让取图标整个失败
+            pass
+        root = urljoin(base, parser.base) if parser.base else base
+        for _score, href in sorted(parser.found, key=lambda x: -x[0]):
+            full = urljoin(root, href)
+            if urlparse(full).scheme in ("http", "https") and full not in candidates:
+                candidates.append(full)
+    except _CertError:
+        raise
+    except TotpError as exc:
+        first_error: TotpError | None = exc
+    else:
+        first_error = None
+    fallback = urljoin(base, "/favicon.ico")
+    if fallback not in candidates:
+        candidates.append(fallback)
+    for url in candidates[:6]:
+        try:
+            data, _final = http_fetch(url, ICON_MAX, insecure)
+        except _CertError:
+            raise
+        except TotpError:
+            continue
+        if len(data) <= ICON_MAX and sniff_image(data):
+            return data
+    if first_error:
+        raise first_error
+    raise TotpError("这个站点没找到能用的图标，可以自己选一张图片")
+
+
+def find(items: list[dict], item_id: str) -> dict:
+    for it in items:
+        if it.get("id") == item_id:
+            return it
+    raise TotpError(f"没有这个条目：{item_id}")
+
+
+# ---------- 命令 ----------
+
+def cmd_list(args) -> Any:
+    return [public(it) for it in load_items()]
+
+
+def cmd_codes(args) -> Any:
+    items = load_items()
+    if args.id:
+        items = [find(items, args.id)]
+    now = time.time()
+    out = []
+    for it in items:
+        try:
+            key = keychain_read(it["id"])
+            out.append({"id": it["id"], **totp_at(key, now, it.get("digits", 6), it.get("period", 30),
+                                                   it.get("algorithm", "SHA1"))})
+        except TotpError as exc:
+            out.append({"id": it["id"], "error": str(exc)})
+    return out
+
+
+def read_stdin() -> str:
+    data = sys.stdin.read(MAX_INPUT + 1)
+    if len(data) > MAX_INPUT:
+        raise TotpError("输入太长")
+    return data
+
+
+def cmd_add(args) -> Any:
+    parsed = parse_input(read_stdin(), args.issuer, args.account)
+    added, skipped = [], []
+    with locked():
+        items = load_items()
+        seen = {(it.get("issuer", "").lower(), it.get("account", "").lower(), it.get("fp")) for it in items}
+        for p in parsed:
+            if isinstance(p, _Skip):
+                skipped.append({"label": p.label, "reason": p.reason})
+                continue
+            fp = fingerprint(p["secret"])
+            key = (p["issuer"].lower(), p["account"].lower(), fp)
+            label = _label(p["issuer"], p["account"])
+            if key in seen:
+                skipped.append({"label": label, "reason": "已经有了"})
+                continue
+            item_id = "t_" + secrets.token_hex(4)
+            while any(it["id"] == item_id for it in items):
+                item_id = "t_" + secrets.token_hex(4)
+            keychain_write(item_id, b32encode(p["secret"]), label)
+            item = {"id": item_id, "issuer": p["issuer"], "account": p["account"], "digits": p["digits"],
+                    "period": p["period"], "algorithm": p["algorithm"],
+                    "added": datetime.now().astimezone().isoformat(timespec="seconds"), "fp": fp}
+            items.append(item)
+            seen.add(key)
+            added.append(public(item))
+            save_items(items)  # 每写一个钥匙串条目就落一次盘，中途失败不留孤儿
+    return {"ok": True, "added": added, "skipped": skipped}
+
+
+def cmd_rename(args) -> Any:
+    if args.issuer is None and args.account is None:
+        raise TotpError("要给 --issuer 或 --account")
+    with locked():
+        items = load_items()
+        it = find(items, args.id)
+        if args.issuer is not None:
+            if not args.issuer.strip():
+                raise TotpError("服务名不能为空")
+            it["issuer"] = args.issuer.strip()
+        if args.account is not None:
+            it["account"] = args.account.strip()
+        save_items(items)
+    return {"ok": True, "item": public(it)}
+
+
+def cmd_site(args) -> Any:
+    """记下条目的站点地址并去取图标；--url 给空串 = 清掉地址和取来的图标（自己选的图片不动）。"""
+    site = normalize_site(args.url)
+    data = None
+    if site:  # 联网放在锁外
+        try:
+            data = fetch_site_icon(site, args.insecure)
+        except _CertError:
+            raise
+        except TotpError as first:
+            # 没写 http:// 还是 https:// 的地址默认按 https 取；取不到再按 http 试一次（内网站点常见）
+            if "://" in args.url or not site.startswith("https://"):
+                raise
+            try:
+                plain = "http://" + site[len("https://"):]
+                data = fetch_site_icon(plain, args.insecure)
+                site = plain
+            except TotpError:
+                raise first from None
+    with locked():
+        items = load_items()
+        it = find(items, args.id)
+        if not site:
+            it.pop("site", None)
+            if it.get("icon_source") == "site":
+                _drop_icon(it)
+        else:
+            it["site"] = site
+            _store_icon(it, data, "site")
+        save_items(items)
+    return {"ok": True, "item": public(it)}
+
+
+def cmd_icon(args) -> Any:
+    """自己指定图标：stdin 是图片的 data: 链接（界面选文件后传来）；--clear 回到默认。"""
+    data = None
+    if not args.clear:
+        text = sys.stdin.read(ICON_MAX * 2 + 1).strip()
+        match = re.match(r"^data:[\w/+.\-]*;base64,(.+)$", text, re.S)
+        if not match:
+            raise TotpError("没收到图片")
+        try:
+            data = base64.b64decode(match.group(1), validate=False)
+        except ValueError:
+            raise TotpError("图片读不出来") from None
+    with locked():
+        items = load_items()
+        it = find(items, args.id)
+        if data is None:
+            _drop_icon(it)
+        else:
+            _store_icon(it, data, "manual")
+        save_items(items)
+    return {"ok": True, "item": public(it)}
+
+
+def cmd_remove(args) -> Any:
+    with locked():
+        items = load_items()
+        it = find(items, args.id)
+        keychain_delete(it["id"])
+        _drop_icon(it)
+        items.remove(it)
+        save_items(items)
+    return {"ok": True}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="wicket totp", description="身份验证器：两步验证动态码")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def add(name, help_):
+        sp = sub.add_parser(name, help=help_)
+        sp.add_argument("--json", action="store_true", help="JSON 输出（默认也是 JSON）")
+        return sp
+
+    add("list", "列出条目（不含密钥）")
+    add("codes", "当前动态码").add_argument("--id")
+    sp = add("add", "添加：从 stdin 读 otpauth:// 链接、Google Authenticator 导出链接或密钥")
+    sp.add_argument("--issuer")
+    sp.add_argument("--account")
+    sp = add("rename", "改名")
+    sp.add_argument("--id", required=True)
+    sp.add_argument("--issuer")
+    sp.add_argument("--account")
+    add("remove", "删除条目和钥匙串里的密钥").add_argument("--id", required=True)
+    sp = add("site", "填站点地址，并从这个站点取图标")
+    sp.add_argument("--id", required=True)
+    sp.add_argument("--url", required=True, help="站点地址；空串表示清掉")
+    sp.add_argument("--insecure", action="store_true", help="忽略证书错误（内网自签证书）")
+    sp = add("icon", "自己指定图标：从 stdin 读图片的 data: 链接")
+    sp.add_argument("--id", required=True)
+    sp.add_argument("--clear", action="store_true", help="去掉图标，回到默认的首字母圆标")
+    return p
+
+
+COMMANDS = {"list": cmd_list, "codes": cmd_codes, "add": cmd_add, "rename": cmd_rename, "remove": cmd_remove,
+            "site": cmd_site, "icon": cmd_icon}
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw = sys.argv[1:] if argv is None else argv
+    if raw and raw[0] == "totp":
+        raw = raw[1:]
+    args = build_parser().parse_args(raw)
+    try:
+        result = COMMANDS[args.cmd](args)
+    except TotpError as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

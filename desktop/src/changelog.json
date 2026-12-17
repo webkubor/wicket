@@ -1,0 +1,394 @@
+[
+  {
+    "version": "0.14.1",
+    "date": "2026-12-17",
+    "title": "独立收信，修复 Mac 新邮件提醒",
+    "title_en": "Independent mail checks and Mac notifications",
+    "items": [
+      "打开 Wicket 和常规查信不再唤起苹果「邮件」。",
+      "每分钟检查新邮件。窗口在前台时显示应用内提醒，后台使用系统通知。按 ⌘K 搜「测试通知」可检查权限和发送测试提醒。"
+    ],
+    "items_en": [
+      "Opening Wicket and checking mail no longer launches Apple Mail by default.",
+      "Check every minute, with in-app alerts in the foreground and system notifications in the background. Press ⌘K and search for Test notifications."
+    ]
+  },
+  {
+    "version": "0.14.0",
+    "date": "2026-12-14",
+    "title": "点文件名直接预览附件",
+    "title_en": "Preview attachments in Quick Look",
+    "items": [
+      "在邮件、收藏或附件列表中点文件名，即可预览 PDF、图片、Word 和 Excel 等文件。按 Esc 关闭。",
+      "预览不会在下载目录里添加文件。需要留一份时，点「下载」。"
+    ],
+    "items_en": [
+      "Click a filename in a message, Favorites or Attachments to preview PDFs, images, Word documents and spreadsheets. Press Esc to close.",
+      "Previews leave your Downloads folder untouched. Click Download to keep a copy."
+    ]
+  },
+  {
+    "version": "0.13.0",
+    "date": "2026-12-14",
+    "title": "收藏邮件和附件，跨邮箱搜索文件",
+    "title_en": "Star mail and find files across accounts",
+    "items": [
+      "邮件和附件可以分别加星，在侧栏「收藏」里分类查看。",
+      "「附件」按文件名、主题、发件人或邮箱搜索。进入「本机下载」可在 Finder 中定位文件，或一并移至废纸篓。只管理本版起登记的下载。",
+      "打开时先显示本机账号，重读最近的邮件可直接使用内存缓存。加载时显示骨架屏，刷新时保留列表。"
+    ],
+    "items_en": [
+      "Star messages and files separately in Favorites.",
+      "Search attachments across accounts. Reveal tracked downloads in Finder or move them to Trash. Only new downloads are tracked.",
+      "Accounts load locally first. Recent messages reopen from memory. Loading placeholders keep the layout stable."
+    ]
+  },
+  {
+    "version": "0.12.4",
+    "date": "2026-12-14",
+    "title": "自动读取飞书邮箱别名",
+    "title_en": "Read mailbox aliases from Feishu and Lark",
+    "items": [
+      "每次加载账号时，从飞书和 Lark 查询可用的个人别名。只有一个时展示该别名，多个或查询失败时展示主地址。",
+      "移除本机手填地址。写信仍使用主地址。"
+    ],
+    "items_en": [
+      "Wicket checks personal aliases when loading accounts. A single selectable alias is shown automatically. Otherwise the primary address is shown.",
+      "Removed manual display overrides. Sending still uses the primary address."
+    ]
+  },
+  {
+    "version": "0.12.3",
+    "date": "2026-12-14",
+    "title": "飞书附件可下载，阅读字体可切换",
+    "title_en": "Download Feishu attachments and choose a reading font",
+    "items": [
+      "飞书和 Lark 邮件的附件显示在正文上方，点击文件名保存到下载文件夹。",
+      "阅读栏的「正文字体」可选系统默认、宋体、等宽或保留原文，重开后记住选择。",
+      "飞书和 Lark 可单独设置本机显示地址，发信账号保持不变。"
+    ],
+    "items_en": [
+      "Click an attachment above a Feishu or Lark message to save it to Downloads.",
+      "Choose a reading font or keep the original. Wicket remembers your choice.",
+      "Feishu and Lark can display a local address without changing the sending account."
+    ]
+  },
+  {
+    "version": "0.12.2",
+    "date": "2026-12-13",
+    "title": "邮件里的链接能点了，验证码认得更准",
+    "title_en": "Links in mail open again, and codes are detected more accurately",
+    "items": [
+      "邮件正文里的「立即订阅」等按钮和链接，之前点了没反应；现在会用系统默认浏览器打开",
+      "验证码识别更准：「验证码为123456」这种中文紧挨数字的写法能认出来；订阅邮件、技术讨论里的邮编、版本号、权限位不再被当成验证码"
+    ],
+    "items_en": [
+      "Buttons and links in a message, such as Subscribe, did nothing when clicked. They now open in your default browser",
+      "More accurate code detection: codes written right after Chinese text (验证码为123456) are found, and zip codes, version numbers or file modes in newsletters are no longer reported as codes"
+    ]
+  },
+  {
+    "version": "0.12.1",
+    "date": "2026-12-11",
+    "title": "Agent 相关通知带上 Wicket 图标",
+    "title_en": "Agent notifications now show the Wicket icon",
+    "items": [
+      "Agent 申请权限、写好草稿、代你发出信时的系统通知，之前显示的是「脚本编辑器」的图标；现在 Wicket 开着时由它自己发，带 Wicket 图标，你正在看 Wicket 时不再打扰"
+    ],
+    "items_en": [
+      "Notifications about Agent requests, drafts and sent mail used to show the Script Editor icon. While Wicket is open it now posts them itself with the Wicket icon, and skips them when Wicket is in front"
+    ]
+  },
+  {
+    "version": "0.12.0",
+    "date": "2026-12-11",
+    "title": "可授权 Agent 直接发信，新增「已发送」",
+    "title_en": "Let Agents send directly, plus a Sent list",
+    "items": [
+      "审批时多了「直接发信」权限，按发件邮箱分别给：批准后这个 Agent 写的信立刻发出，不再等你确认；授权有时长，随时可撤销，发送失败的信会退回「等你确认发送的信」",
+      "「Agent 授权」页新增「已发送」：每封 Agent 写的、已发出的信都列在这里——哪天、哪个 Agent、发给谁、主题，点开看正文，以及是你确认后发的还是它直接发的"
+    ],
+    "items_en": [
+      "New \"Send without asking\" permission, granted per sending address: that Agent's mail goes out right away. It expires like any grant and can be revoked anytime; failed sends fall back to the review queue",
+      "New Sent list under Agent access: every Agent-written message that went out, with date, Agent, recipient and subject. Expand to read the body and see whether you approved it or the Agent sent it directly"
+    ]
+  },
+  {
+    "version": "0.11.5",
+    "date": "2026-12-10",
+    "title": "接入统一统计与问题反馈接口、更新源迁至 R2",
+    "title_en": "Unified analytics, feedback API, and R2 updater",
+    "items": [
+      "桌面端接入统一埋点与问题反馈接口，报错反馈可直接同步到集中看板",
+      "更新源迁至 Cloudflare R2，官网迁至 Cloudflare Pages"
+    ],
+    "items_en": [
+      "Connected desktop unified analytics and feedback submission API",
+      "Migrated auto-updater feed to Cloudflare R2 and website to Cloudflare Pages"
+    ]
+  },
+  {
+    "version": "0.11.4",
+    "date": "2026-12-10",
+    "title": "审批排队时多一个「全部稍后」",
+    "title_en": "All-later for queued approvals",
+    "items": [
+      "多个 Agent 申请排队时，弹窗上多一个「全部稍后」：一键把整队收进「Agent 授权」，不用连点 N 次「稍后处理」",
+      "申请仍在「Agent 授权」页等批准，授权语义不变"
+    ],
+    "items_en": [
+      "When several Agent requests queue up, the approval dialog now has an All-later button: clear the whole queue into Agent access in one click instead of tapping Later N times",
+      "Requests still wait for approval in Agent access — no change to what gets authorised"
+    ]
+  },
+  {
+    "version": "0.11.3",
+    "date": "2026-12-10",
+    "title": "Wicket 认得 ZCode 了",
+    "title_en": "Wicket recognises ZCode",
+    "items": [
+      "Agent 探测脚本补上 ZCode：读 ~/.zcode/cli/config.json 里的 mcp.servers，能识别、接入和断开",
+      "界面上 ZCode 有图标了，不再掉首字母兜底"
+    ],
+    "items_en": [
+      "Agent detection now includes ZCode: reads mcp.servers in ~/.zcode/cli/config.json for detecting, connecting and disconnecting",
+      "ZCode has its own icon in the app instead of a fallback letter"
+    ]
+  },
+  {
+    "version": "0.11.2",
+    "date": "2026-12-09",
+    "title": "DeepSeek Harness 用上自己的图标",
+    "title_en": "DeepSeek Harness has its own icon",
+    "items": [
+      "Agent 名单和审批框里，dsh 不再显示首字母兜底，换成 DeepSeek 那枚蓝底图标",
+      "图标来自项目本来就在用的同一套图标包；做了 dsh / deepseekharness 到图标文件的映射，其他 Agent 不变"
+    ],
+    "items_en": [
+      "In the agent list and approval dialogs, dsh now shows the DeepSeek logo instead of a fallback letter",
+      "The logo comes from the same icon set the app already uses, with an id-to-file mapping for dsh / deepseekharness; other agents are unchanged"
+    ]
+  },
+  {
+    "version": "0.11.1",
+    "date": "2026-12-09",
+    "title": "侧栏拖到最窄就直接收起",
+    "title_en": "Drag the sidebar to its narrowest and it tucks itself away",
+    "items": [
+      "拖侧栏右边缘，到了最小宽度再往左就直接收起，不再停在最窄那里；按着往右拉回来，侧栏也跟着回来",
+      "收起后工具栏左边的侧栏图标亮着，点一下展开",
+      "修了「拖着收起」之后光标一直是左右箭头、再展开时没有过渡的问题",
+      "侧栏拖到最窄时，底部那一行不再折行"
+    ],
+    "items_en": [
+      "Drag the sidebar’s right edge: past its narrowest width it tucks itself away instead of stopping there. Drag back to the right and it follows",
+      "While the sidebar is hidden, its toolbar icon stays lit — click to bring the sidebar back",
+      "Fixed the resize cursor sticking around after dragging the sidebar closed, and the missing transition when reopening it",
+      "The row at the bottom of the sidebar no longer wraps at the narrowest width"
+    ]
+  },
+  {
+    "version": "0.11.0",
+    "date": "2026-12-09",
+    "title": "侧栏能收起，左下角换上品牌标志",
+    "title_en": "Collapsible sidebar and the wicket-door mark",
+    "items": [
+      "侧栏可以收起了：点工具栏左边的按钮或按 ⌃⌘S 收起 / 展开，⌘K 里也能找到；拖侧栏右边缘调宽度（180–360），拖得很窄直接收起，双击恢复默认。状态记在本机，下次打开还是你上次的样子",
+      "侧栏左下角的「Wicket」文字换成官网那把圆顶小门，颜色跟着配色走，换配色、切深浅色它都跟着变。鼠标移上去，门里的灯亮起来、门口落一小片暖光，门面上一层光跟着指针走；点下去像敲门一样弹回来",
+      "有新版本时，门里的灯一直亮着",
+      "Agent 审批框里，申请的那个 Agent 的图标放在名字左边：Hermes、Claude Code 这类认得出的用它自己的图标，没见过的用名字首字母加颜色。一眼看出是谁在敲门；弹窗落定后图标会轻轻敲两下",
+      "贴着窗口底边的提示改成往上弹，不再被窗口边裁掉"
+    ],
+    "items_en": [
+      "The sidebar can collapse: click the toolbar button or press ⌃⌘S (also in ⌘K), and drag its right edge to resize (180–360). Wicket remembers your setup",
+      "The “Wicket” label at the bottom left is now the wicket-door mark in your theme color. Hover to light the lamp in the doorway; a highlight follows your pointer and the mark springs back when pressed",
+      "The lamp stays lit while an update is available",
+      "Agent approval dialogs show the requesting agent’s logo next to its name — its own icon when Wicket recognizes it, otherwise the first letter on a colored tile — with a gentle knock as the dialog settles",
+      "Tooltips along the window’s bottom edge now open upward instead of being clipped"
+    ]
+  },
+  {
+    "version": "0.10.2",
+    "date": "2026-12-09",
+    "title": "官网可以直接打开 Wicket",
+    "title_en": "Open Wicket straight from the website",
+    "items": [
+      "Wicket 登记了 wicket:// 链接：在官网点「已安装？打开 Wicket」，浏览器确认后就把 Wicket 叫到前面",
+      "链接只用来把窗口叫出来，里面的内容不读，网页不能借它让邮箱做任何事"
+    ],
+    "items_en": [
+      "Wicket now registers the wicket:// link: click “Installed? Open Wicket” on the website and, after the browser asks, Wicket comes to the front",
+      "The link only brings the window forward; nothing in it is read, so a web page cannot make your mailbox do anything"
+    ]
+  },
+  {
+    "version": "0.10.1",
+    "date": "2026-12-09",
+    "title": "临时邮箱直接进左侧栏",
+    "title_en": "Test inboxes right in the sidebar",
+    "items": [
+      "已加入的临时邮箱直接列在左侧栏「临时邮箱」分组，点选就在主界面收信、看正文和复制验证码，不用每次再点开弹窗",
+      "Catchmail 等可读临时邮箱每 5 秒自动静默刷新；YOPmail 在主界面给复制地址与「在浏览器打开」卡片；⌘K 命令面板也能直接跳到已加入的临时邮箱"
+    ],
+    "items_en": [
+      "Added test inboxes now appear directly under Test inboxes in the left sidebar — click one to read mail and copy codes in the main window without opening a modal",
+      "Readable inboxes like Catchmail auto-refresh every 5 s; YOPmail shows a copy & Open in browser card; ⌘K also jumps straight to any added test inbox"
+    ]
+  },
+  {
+    "version": "0.10.0",
+    "date": "2026-12-09",
+    "title": "测试邮箱、可自己扩展的发件人名单",
+    "title_en": "Test inboxes and extendable sender lists",
+    "items": [
+      "新增测试邮箱：测自己网站的注册、验证码登录时不用真邮箱。侧栏「测试邮箱」一键生成 Catchmail 地址，每封信的验证码直接列出来、一键复制；读过的记在本机，下次打开不用等",
+      "YOPmail 只提供入口：生成地址后在浏览器打开它的收件箱，Wicket 不抓它的网页",
+      "测试邮箱是公开收件箱，对话框一直提醒：只拿来测试和一次性注册",
+      "发件人名单可以自己加：个人邮箱域名、平台发信前缀、群发子域、取图标的子站、常来往门槛写在一份名单里，本机放文件就能补；读信页「存入通讯录」、通讯录推荐和头像用同一份名单，billing@、support@ 这类地址不再被推荐成联系人",
+      "Agent 能用 wicket testmail 生成地址、读验证码，用 wicket contacts sender-rules 查当前名单",
+      "官网首页加了「最近更新」，写着最新版本和这一版的变化"
+    ],
+    "items_en": [
+      "New: test inboxes. Test sign-up and code login on your own site without a real mailbox. Test inboxes in the sidebar makes a Catchmail address in one click and lists every message's code, ready to copy; codes already read are kept on your Mac",
+      "YOPmail is entry-only: make an address and open its inbox in your browser; Wicket doesn't scrape it",
+      "Test inboxes are public, and the dialog always says so: use them for testing and throwaway sign-ups only",
+      "Sender lists are now yours to extend: personal mail domains, platform sender prefixes, bulk-mail subdomains, icon subsites and the frequent-sender threshold live in one list you can add to with a local file; Save to contacts, contact suggestions and avatars all use it, so billing@ and support@ addresses are no longer suggested as contacts",
+      "Agents can make addresses and read codes with wicket testmail, and read the lists with wicket contacts sender-rules",
+      "The website's home page now has a What's new section with the latest version and its changes"
+    ]
+  },
+  {
+    "version": "0.9.0",
+    "date": "2026-12-09",
+    "title": "飞书 / Lark 邮箱、通讯录、新邮件通知和中英双语",
+    "title_en": "Feishu / Lark Mail, contacts, new-mail notifications and English UI",
+    "items": [
+      "新增飞书 / Lark 企业邮箱：公司邮箱在飞书或 Lark 上的可以接进来，和其他邮箱并排收信、找验证码、标已读、发信；账号没开邮箱或权限待审核时有开通引导",
+      "新增通讯录：一个人可以存多个邮箱、手机号、微信号；写信时输名字联想邮箱，也能一键从邮件里找出常联系的人",
+      "新邮件系统通知：App 开着就每 2 分钟查一次，验证码直接写在通知标题里",
+      "界面支持中文 / English，工具栏右上角一键切换；命令行返回的报错暂时还是中文",
+      "切邮箱更快：各邮箱登录一次后连接留着复用，列表在后台先取好；Gmail 列表约 2.1 秒降到 0.8 秒",
+      "正文按 Markdown 写，发出去是排好版的邮件；没有自己底色的邮件在深色模式下跟随主题",
+      "常来往的平台显示对方官网的图标，系统发信地址第一封就有；图标直接从对方官网取，不经第三方",
+      "邮件日报改成看板，按日期翻历史",
+      "报错旁边多了「反馈」按钮，自动打包截图和出错信息，存进本机",
+      "找验证码默认中英文关键词都搜",
+      "侧栏左下角「添加邮箱」排成两列，飞书 / Lark 换成飞鸟标识，Star 入口并进版本那一行",
+      "修复：飞书 / Lark 邮箱在桌面 App 里不显示"
+    ],
+    "items_en": [
+      "New: Feishu / Lark company mail. Connect it alongside your other mailboxes to read, find codes, mark as read and send; you get setup guidance when the account has no mailbox or mail access is pending approval",
+      "New: Contacts. One person can have several email addresses, a phone number and a WeChat ID; type a name when composing to find the address, or pull frequent contacts out of your mail in one click",
+      "New-mail notifications: while the app is open it checks every 2 minutes, and verification codes appear right in the notification title",
+      "The interface is available in Chinese and English, switchable from the top-right of the toolbar; errors returned by the command line are still in Chinese for now",
+      "Faster mailbox switching: each mailbox signs in once and the connection is reused, with lists fetched in the background; the Gmail list went from about 2.1 s to 0.8 s",
+      "Write the body in Markdown and it is sent as a formatted email; messages without their own background follow the theme in dark mode",
+      "Platforms you hear from often show their own site icon, and system sender addresses get one from the first message; icons come straight from the sender's site, with no third-party service",
+      "The daily digest is now a board with history by date",
+      "A Feedback button next to each error packs a screenshot and the error details and saves them on this Mac",
+      "Finding verification codes now searches Chinese and English keywords by default",
+      "The Add mailbox area at the bottom of the sidebar is a tidy two-column grid, Feishu / Lark has its bird logo, and the Star link moved onto the version line",
+      "Fixed: Feishu / Lark mailboxes did not show up in the desktop app"
+    ]
+  },
+  {
+    "version": "0.8.1",
+    "date": "2026-12-08",
+    "title": "修复 Agent Mail 发信",
+    "title_en": "Fix sending from Agent Mail",
+    "items": [
+      "修复：从 Agent Mail 发信时显示发送成功，但信其实没有发出去",
+      "现在信没发出去会明确报错，不再显示成功"
+    ],
+    "items_en": [
+      "Fixed: sending from Agent Mail showed success, but the message was never sent",
+      "If a message fails to send, you now get a clear error instead of a success notice"
+    ]
+  },
+  {
+    "version": "0.8.0",
+    "date": "2026-12-08",
+    "title": "Agent Mail、Cloudflare 转发地址和验证器图标",
+    "title_en": "Agent Mail, Cloudflare forwarding addresses and authenticator icons",
+    "items": [
+      "新增 Agent Mail（agent.qq.com）：QQ 邮箱团队给 Agent 用的邮箱，和 Gmail、163 并排；点「连接」后在浏览器里微信扫码，Wicket 不保存它的登录凭据",
+      "新增 Cloudflare 转发地址：用 Cloudflare 账号授权后，转发地址自动同步进来，挂在收信的邮箱下面；Wicket 只读规则，不改",
+      "每封信标出是发给哪个转发地址的，点侧栏里的地址只看发给它的信",
+      "Agent 授权可以限定收件地址：只让某个 Agent 读发给某个转发地址的信",
+      "验证器图标：右键条目「设置图标…」，填站点地址就从这台电脑直接去那个站点取图标，内网站点也行，不经第三方图标服务",
+      "图标也可以自己选一张图片；常见服务会预填建议地址",
+      "Agent Mail 暂不支持标记已读；用转发地址的身份发信也还不支持"
+    ],
+    "items_en": [
+      "New: Agent Mail (agent.qq.com), the QQ Mail team's mailbox for agents, alongside Gmail and 163. Click Connect and scan the WeChat QR code in your browser; Wicket doesn't store its login credentials",
+      "New: Cloudflare forwarding addresses. After you authorize your Cloudflare account, forwarding addresses sync in automatically and appear under the mailbox that receives them. Wicket only reads the rules and never changes them",
+      "Each message shows which forwarding address it was sent to; click an address in the sidebar to see only its mail",
+      "Agent access can be limited by recipient: let an agent read only mail sent to a given forwarding address",
+      "Authenticator icons: right-click an entry and choose Set icon…, enter the site address, and the icon is fetched straight from that site by this Mac. Intranet sites work too, with no third-party icon service",
+      "You can also pick your own image as an icon; common services come with a suggested address",
+      "Agent Mail can't mark messages as read yet, and sending as a forwarding address isn't supported yet"
+    ]
+  },
+  {
+    "version": "0.7.0",
+    "date": "2026-12-08",
+    "title": "邮件日报，推到飞书和企业微信",
+    "title_en": "Mail digest, pushed to Lark and WeCom",
+    "items": [
+      "新增「邮件日报」：把最近一天的邮件总结成一份两分钟能看完的日报，分重点、等你回复、其余摘要",
+      "推到飞书或企业微信群：加一个群机器人就行，页面里有拿地址的步骤；地址存在 macOS 钥匙串",
+      "可以定时：每天几点、周几出日报；命中重点规则的新邮件到了还能立刻提醒",
+      "每种触发单独决定推不推，另有一个推送总开关",
+      "重点规则自己定：重要发件人、关键词、不想看的发件人",
+      "总结可以交给本机的 Claude Code、Codex 或自定义命令来写，出错时自动退回内置规则",
+      "总结 skill 开放：默认版可以直接改写；已接入的 Agent 也能经 MCP 写日报，但拿不到群地址",
+      "验证码邮件只计数，内容不进日报、不会被推出去",
+      "身份验证器支持从其他验证器的导出文件批量导入，并附导入指引",
+      "Agent 图标换成各家的品牌图标；按钮、下拉、开关换成液态玻璃质感，背景加了极光和星辉"
+    ],
+    "items_en": [
+      "New: Mail digest. Sums up the last day of mail in a two-minute read: highlights, awaiting your reply, and a summary of the rest",
+      "Push it to a Lark or WeCom group: just add a group bot, with steps in the app for getting the webhook address. The address is stored in the macOS Keychain",
+      "Schedule it: pick the time and days for the digest; new mail matching your highlight rules can trigger an instant alert",
+      "Choose per trigger whether to push, plus a master switch for all pushes",
+      "Set your own highlight rules: important senders, keywords, and senders to ignore",
+      "Let Claude Code, Codex or a custom command on this Mac write the summary; if it fails, Wicket falls back to built-in rules",
+      "The summary skill is open: edit the default directly. Connected agents can also write digests over MCP, but can't see the group address",
+      "Verification code emails are only counted; their content never goes into the digest or gets pushed",
+      "The authenticator can bulk import export files from other authenticator apps, with import guides",
+      "Agent icons now use each vendor's brand icon; buttons, dropdowns and switches get a liquid glass look, and the background adds aurora and starlight"
+    ]
+  },
+  {
+    "version": "0.6.0",
+    "date": "2026-12-07",
+    "title": "内置身份验证器",
+    "items": [
+      "新增「身份验证器」：两步验证的动态码和邮件验证码放在一起，点一下就复制",
+      "扫码添加：框选屏幕上的二维码，或粘贴、拖入二维码图片；也能手动填密钥",
+      "支持从 Google Authenticator「转移账号」一次导入多个",
+      "快过期时提前显示下一个码，不用等",
+      "密钥存在 macOS 钥匙串，Agent 拿不到动态码",
+      "改名为 Wicket，命令行也叫 wicket；旧配置和钥匙串会自动迁移",
+      "15 套 Bloom 色板（朱砂、竹青、莲紫…），侧栏换成 macOS 原生毛玻璃",
+      "⌘K 打开命令面板：搜邮件、跳视图、找动态码、换色板",
+      "触控板双指左滑标已读、右滑复制验证码；右键是系统原生菜单",
+      "一键打码：工具栏眼睛按钮或 ⇧⌘H，截图分享前把邮箱地址、验证码和动态码糊掉。打码只遮账号和验证码，邮件内容请自己挑选"
+    ]
+  },
+  {
+    "version": "0.5.0",
+    "date": "2026-12-07",
+    "title": "更好看，也更好上手",
+    "items": [
+      "账号换成服务商标识：Gmail、163、126、QQ 一眼分清",
+      "新增莫兰迪色调，可在工具栏「外观」里切换深浅色",
+      "顶部有「写信」按钮，读信时可以回复、转发、复制验证码、切换上一封下一封",
+      "侧栏底部一键添加 Gmail 或 163；网易邮箱大师里登录过的邮箱会列出来，点一下填好地址",
+      "邮箱密码改存 macOS 钥匙串",
+      "密码失效时直接提示，并给出「更换密码」按钮",
+      "Agent 读写邮件前要你批准，发信只能写草稿等你确认",
+      "有新版本时会提示，点一下就能更新"
+    ]
+  }
+]

@@ -1,0 +1,505 @@
+#!/usr/bin/env python3
+"""wicket-alias：转发地址（Cloudflare Email Routing）。
+
+`wicket alias <status|connect|sync|list|label|add|remove|disconnect> --json`，契约见 docs/agent-mail-and-aliases.md。
+
+- Cloudflare API Token 存钥匙串（服务名 wicket-cloudflare，账户名 api-token），只从 stdin 读，只做只读请求。
+- 同步结果存 ~/.config/wicket/aliases.json（不含 Token）；list 只读本地文件，不联网。
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import shutil
+import ssl
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+KEYCHAIN_SERVICE = "wicket-cloudflare"
+KEYCHAIN_ACCOUNT = "api-token"
+SECURITY_BIN = "/usr/bin/security"
+API = "https://api.cloudflare.com/client/v4"
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+TOKEN_RE = re.compile(r"^[A-Za-z0-9_\-.]{20,200}$")
+MAX_ZONES = 200
+
+
+BIN_DIRS = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "~/.local/share/mise/shims",
+            "~/.npm-global/bin", "~/.bun/bin")
+WRANGLER_HINT = "npm install -g wrangler"
+# 只读就够，但 Cloudflare 给命令行的邮件路由权限只有「读写」这一档；Wicket 只发 GET 请求
+WRANGLER_SCOPES = ["zone:read", "email_routing:write", "account:read", "user:read"]
+URL_RE = re.compile(r"https://dash\.cloudflare\.com/oauth2/[^\s\"'<>]+")
+
+
+class AliasError(Exception):
+    pass
+
+
+# ---------- 用 Cloudflare 账号登录（经官方命令行 wrangler 的 OAuth） ----------
+
+def wrangler_bin() -> str | None:
+    env = os.environ.get("WICKET_WRANGLER_BIN")
+    if env:
+        return env if Path(env).exists() else None
+    found = shutil.which("wrangler")
+    if found:
+        return found
+    for d in BIN_DIRS:
+        candidate = Path(d).expanduser() / "wrangler"
+        if candidate.exists() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def _child_env() -> dict:
+    extra = [str(Path(d).expanduser()) for d in BIN_DIRS]
+    return {**os.environ, "PATH": ":".join([*extra, os.environ.get("PATH", "/usr/bin:/bin")]),
+            "WRANGLER_SEND_METRICS": "false"}
+
+
+def wrangler_token() -> str:
+    """向 wrangler 要当前的 OAuth 令牌（它自己负责续期）。Wicket 不存这个令牌。"""
+    binary = wrangler_bin()
+    if not binary:
+        raise AliasError(f"没装 Cloudflare 命令行：{WRANGLER_HINT}")
+    try:
+        proc = subprocess.run([binary, "auth", "token", "--json"], capture_output=True, text=True, timeout=40,
+                              env=_child_env(), stdin=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise AliasError(f"Cloudflare 命令行没有响应（{type(exc).__name__}）") from None
+    start = proc.stdout.find("{")
+    try:
+        data = json.loads(proc.stdout[start:]) if start >= 0 else {}
+    except ValueError:
+        data = {}
+    token = str(data.get("token") or "").strip() if isinstance(data, dict) else ""
+    if proc.returncode != 0 or not token:
+        raise AliasError("Cloudflare 还没登录，或登录已过期，请重新授权")
+    return token
+
+
+def wrangler_status() -> dict:
+    out = {"installed": bool(wrangler_bin()), "logged_in": False, "install_hint": WRANGLER_HINT}
+    if out["installed"]:
+        try:
+            wrangler_token()
+            out["logged_in"] = True
+        except AliasError:
+            pass
+    return out
+
+
+def wrangler_login(wait: float = 25.0) -> dict:
+    """后台启动 wrangler login，等它打出授权链接就返回；用户在浏览器点同意后它自己退出。"""
+    binary = wrangler_bin()
+    if not binary:
+        raise AliasError(f"没装 Cloudflare 命令行：{WRANGLER_HINT}")
+    log = config_path().parent / "cloudflare-login.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as out:
+        try:
+            proc = subprocess.Popen([binary, "login", "--browser=false", "--scopes", *WRANGLER_SCOPES],
+                                    stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                    env=_child_env(), start_new_session=True)
+        except OSError as exc:
+            raise AliasError(f"Cloudflare 命令行启动失败（{type(exc).__name__}）") from None
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        found = URL_RE.search(log.read_text(encoding="utf-8", errors="replace"))
+        if found:
+            return {"ok": True, "url": found.group(0), "log": str(log)}
+        if proc.poll() is not None:
+            break
+        time.sleep(0.3)
+    tail = [ln for ln in log.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+    raise AliasError("没拿到 Cloudflare 授权链接" + (f"：{tail[-1][:120]}" if tail else ""))
+
+
+def current_token(data: dict | None = None) -> str | None:
+    """按连接方式取令牌：wrangler 登录的现要，粘贴的从钥匙串读。没连接返回 None。"""
+    data = data if data is not None else load()
+    if data.get("auth") == "wrangler":
+        return wrangler_token()
+    return keychain_read()
+
+
+# ---------- 存储 ----------
+
+def config_path() -> Path:
+    env = os.environ.get("WICKET_ALIAS_CONFIG")
+    return Path(env).expanduser() if env else Path.home() / ".config" / "wicket" / "aliases.json"
+
+
+def load() -> dict:
+    path = config_path()
+    if not path.exists():
+        return {"version": 1, "synced_at": "", "aliases": []}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise AliasError(f"读不了 {path}") from None
+    if not isinstance(data, dict):
+        return {"version": 1, "synced_at": "", "aliases": []}
+    data.setdefault("synced_at", "")
+    data["aliases"] = [a for a in data.get("aliases") or [] if isinstance(a, dict) and a.get("address")]
+    return data
+
+
+def save(data: dict) -> None:
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+@contextmanager
+def locked():
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_suffix(".lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+# ---------- 钥匙串 ----------
+
+def _quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def keychain_write(token: str) -> None:
+    command = (f"add-generic-password -U -s {KEYCHAIN_SERVICE} -a {KEYCHAIN_ACCOUNT} "
+               f"-l {_quote('Wicket Cloudflare 只读令牌')} -w {_quote(token)}\n")
+    try:
+        proc = subprocess.run([SECURITY_BIN, "-i"], input=command, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise AliasError(f"写入钥匙串失败（{type(exc).__name__}）") from None
+    if proc.returncode != 0:
+        raise AliasError(f"写入钥匙串失败（退出码 {proc.returncode}）")
+
+
+def keychain_read() -> str | None:
+    try:
+        proc = subprocess.run([SECURITY_BIN, "find-generic-password", "-s", KEYCHAIN_SERVICE,
+                               "-a", KEYCHAIN_ACCOUNT, "-w"], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    token = proc.stdout.strip()
+    return token if proc.returncode == 0 and token else None
+
+
+def keychain_delete() -> bool:
+    try:
+        proc = subprocess.run([SECURITY_BIN, "delete-generic-password", "-s", KEYCHAIN_SERVICE,
+                               "-a", KEYCHAIN_ACCOUNT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return proc.returncode == 0
+
+
+# ---------- Cloudflare（只读） ----------
+
+def http_get(path: str, token: str, timeout: int = 25) -> dict:
+    """GET 一次，返回解析后的 JSON。urllib 的 TLS 在部分 Python 上会断（实测 SSL EOF），退到 curl；
+    Token 经 stdin 的 curl 配置传入，不进命令参数。"""
+    url = API + path
+    raw: bytes | None = None
+    try:
+        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "User-Agent": "Wicket"})
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context()) as resp:
+            raw = resp.read(4 * 1024 * 1024)
+    except urllib.error.HTTPError as exc:
+        raw = exc.read(65536) if exc.fp else b"{}"
+    except (urllib.error.URLError, OSError, ssl.SSLError):
+        curl = shutil.which("curl") or "/usr/bin/curl"
+        cfg = f'url = {_quote(url)}\nheader = {_quote("Authorization: Bearer " + token)}\n'
+        try:
+            proc = subprocess.run([curl, "-sS", "--max-time", str(timeout), "-K", "-"], input=cfg.encode(),
+                                  capture_output=True, timeout=timeout + 5)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise AliasError(f"连不上 Cloudflare（{type(exc).__name__}）") from None
+        if proc.returncode != 0:
+            raise AliasError(f"连不上 Cloudflare（curl {proc.returncode}）")
+        raw = proc.stdout
+    try:
+        data = json.loads(raw.decode("utf-8", "replace") or "{}")
+    except ValueError:
+        raise AliasError("Cloudflare 返回的不是 JSON") from None
+    return data if isinstance(data, dict) else {}
+
+
+def _fail_text(data: dict) -> str:
+    errs = data.get("errors") or []
+    if errs and isinstance(errs[0], dict):
+        code, msg = errs[0].get("code"), errs[0].get("message") or ""
+        if code in (1000, 9109, 10000) or "authentication" in msg.lower() or "invalid" in msg.lower():
+            return "Cloudflare 不认这个令牌：检查是否复制完整、是否已过期，以及权限里有 Zone:Read 和 Email Routing Rules:Read"
+        return f"Cloudflare 报错（{code}）：{msg}"
+    return "Cloudflare 没有返回结果"
+
+
+def cf_paged(path: str, token: str, limit: int = MAX_ZONES) -> list[dict]:
+    out: list[dict] = []
+    page = 1
+    while len(out) < limit:
+        sep = "&" if "?" in path else "?"
+        data = http_get(f"{path}{sep}per_page=50&page={page}", token)
+        if not data.get("success"):
+            raise AliasError(_fail_text(data))
+        batch = data.get("result") or []
+        out.extend(b for b in batch if isinstance(b, dict))
+        info = data.get("result_info") or {}
+        if not batch or page >= int(info.get("total_pages") or 1):
+            break
+        page += 1
+    return out[:limit]
+
+
+def _zone_rules(zone: dict, token: str) -> tuple[str, list[dict], list[dict]]:
+    zid, zname = zone.get("id"), str(zone.get("name") or "")
+    aliases: list[dict] = []
+    skipped: list[dict] = []
+    if not zid or not zname:
+        return zname, aliases, skipped
+    try:
+        data = http_get(f"/zones/{zid}/email/routing/rules?per_page=50", token)
+    except AliasError:
+        return zname, aliases, skipped
+    if not data.get("success"):
+        # 单个域名没权限 / 没开通邮件路由：跳过它，不影响其他域名
+        return zname, aliases, skipped
+    for rule in data.get("result") or []:
+        if not isinstance(rule, dict):
+            continue
+        matchers = rule.get("matchers") or []
+        actions = rule.get("actions") or []
+        catch_all = any(m.get("type") == "all" for m in matchers)
+        to = next((str(m.get("value") or "") for m in matchers if m.get("field") == "to"), "")
+        address = f"*@{zname}" if catch_all else to.strip().lower()
+        if not address:
+            continue
+        action = next((a for a in actions if isinstance(a, dict)), {})
+        kind = str(action.get("type") or "")
+        targets = [str(v).strip().lower() for v in (action.get("value") or []) if v]
+        if kind != "forward" or not targets:
+            if not catch_all or kind != "drop":  # 默认的「其余全部丢弃」不值得提
+                reason = {"worker": "交给 Worker 处理，不进邮箱", "drop": "设置为直接丢弃"}.get(kind, "不是转发规则")
+                skipped.append({"address": address, "reason": reason})
+            continue
+        for target in targets:
+            aliases.append({"address": address, "zone": zname, "target": target, "action": "forward",
+                            "enabled": bool(rule.get("enabled", True)), "catch_all": catch_all,
+                            "label": "", "source": "cloudflare"})
+    return zname, aliases, skipped
+
+
+def fetch_aliases(token: str) -> tuple[list[dict], list[dict], list[str]]:
+    """返回 (转发地址, 跳过的规则, 有转发规则的域名)。域名多时并发拉，没开转发的域名不算。"""
+    zones = sorted(cf_paged("/zones", token), key=lambda z: str(z.get("name") or ""))
+    aliases, skipped, names = [], [], []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for zname, found, skip in pool.map(lambda z: _zone_rules(z, token), zones):
+            aliases.extend(found)
+            skipped.extend(skip)
+            if found:
+                names.append(zname)
+    return aliases, skipped, names
+
+
+def sync(token: str, auth: str | None = None) -> dict:
+    aliases, skipped, zones = fetch_aliases(token)
+    with locked():
+        data = load()
+        if auth:
+            data["auth"] = auth
+        labels = {(a["address"], a.get("target")): a.get("label", "") for a in data["aliases"]}
+        manual = [a for a in data["aliases"] if a.get("source") == "manual"]
+        for a in aliases:
+            a["label"] = labels.get((a["address"], a["target"]), "")
+        seen = {(a["address"], a["target"]) for a in aliases}
+        merged = aliases + [m for m in manual if (m["address"], m.get("target")) not in seen]
+        data.update(version=1, synced_at=now_iso(), aliases=merged, zones=zones)
+        save(data)
+    return {"ok": True, "synced_at": data["synced_at"], "aliases": merged, "skipped": skipped}
+
+
+# ---------- 命令 ----------
+
+def read_stdin(limit: int = 4096) -> str:
+    data = sys.stdin.read(limit + 1)
+    if len(data) > limit:
+        raise AliasError("输入太长")
+    return data.strip()
+
+
+def cmd_status(args) -> Any:
+    data = load()
+    zones = data.get("zones") or sorted({a["zone"] for a in data["aliases"] if a.get("zone")})
+    wr = wrangler_status()
+    auth = data.get("auth") or ""
+    connected = wr["logged_in"] if auth == "wrangler" else keychain_read() is not None
+    return {"connected": connected, "auth": auth if (connected or auth == "wrangler") else "",
+            "synced_at": data["synced_at"], "count": len(data["aliases"]), "zones": zones, "wrangler": wr}
+
+
+def cmd_login(args) -> Any:
+    return wrangler_login()
+
+
+def cmd_connect(args) -> Any:
+    if args.wrangler:
+        return sync(wrangler_token(), auth="wrangler")
+    token = "".join(read_stdin().split())
+    if not TOKEN_RE.match(token):
+        raise AliasError("这不像 Cloudflare API 令牌（从标准输入给，一行，不带引号）")
+    result = sync(token, auth="token")  # 先用它拉一次，能拉到才存
+    keychain_write(token)
+    return result
+
+
+def cmd_sync(args) -> Any:
+    token = current_token()
+    if not token:
+        raise AliasError("还没连接 Cloudflare：先 wicket alias connect")
+    return sync(token)
+
+
+def cmd_list(args) -> Any:
+    items = load()["aliases"]
+    if args.account:
+        want = args.account.strip().lower()
+        items = [a for a in items if a.get("target") == want]
+    return items
+
+
+def _find(data: dict, address: str) -> list[dict]:
+    address = address.strip().lower()
+    found = [a for a in data["aliases"] if a["address"] == address]
+    if not found:
+        raise AliasError(f"没有这个转发地址：{address}")
+    return found
+
+
+def cmd_label(args) -> Any:
+    with locked():
+        data = load()
+        items = _find(data, args.address)
+        for a in items:
+            a["label"] = args.label.strip()[:40]
+        save(data)
+    return {"ok": True, "alias": items[0]}
+
+
+def cmd_add(args) -> Any:
+    address, target = args.address.strip().lower(), args.target.strip().lower()
+    catch_all = address.startswith("*@")
+    if not (EMAIL_RE.match(address) or (catch_all and EMAIL_RE.match("x" + address[1:]))):
+        raise AliasError(f"转发地址不对：{args.address}")
+    if not EMAIL_RE.match(target):
+        raise AliasError(f"目标邮箱不对：{args.target}")
+    with locked():
+        data = load()
+        if any(a["address"] == address and a.get("target") == target for a in data["aliases"]):
+            raise AliasError(f"已经有 {address} → {target}")
+        item = {"address": address, "zone": address.split("@", 1)[1], "target": target, "action": "forward",
+                "enabled": True, "catch_all": catch_all, "label": (args.label or "").strip()[:40],
+                "source": "manual"}
+        data["aliases"].append(item)
+        save(data)
+    return {"ok": True, "alias": item}
+
+
+def cmd_remove(args) -> Any:
+    with locked():
+        data = load()
+        items = _find(data, args.address)
+        if any(a.get("source") != "manual" for a in items):
+            raise AliasError("这条是从 Cloudflare 同步来的，要删请到 Cloudflare 里删，然后重新同步")
+        data["aliases"] = [a for a in data["aliases"] if a not in items]
+        save(data)
+    return {"ok": True}
+
+
+def cmd_disconnect(args) -> Any:
+    with locked():
+        data = load()
+        data.pop("auth", None)
+        save(data)
+    return {"ok": True, "deleted": keychain_delete()}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="wicket alias", description="转发地址（Cloudflare Email Routing）")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def add(name, help_):
+        sp = sub.add_parser(name, help=help_)
+        sp.add_argument("--json", action="store_true", help="JSON 输出（默认也是 JSON）")
+        return sp
+
+    add("status", "是否已连接 Cloudflare、上次同步时间")
+    add("login", "发起 Cloudflare 授权：返回要在浏览器打开的链接")
+    add("connect", "连接并同步：--wrangler 用已授权的 Cloudflare 账号，否则 stdin 给只读 API 令牌").add_argument(
+        "--wrangler", action="store_true")
+    add("sync", "重新从 Cloudflare 拉转发规则")
+    add("list", "列出转发地址（只读本地）").add_argument("--account")
+    sp = add("label", "给转发地址起显示名")
+    sp.add_argument("--address", required=True)
+    sp.add_argument("--label", required=True)
+    sp = add("add", "手动登记一条转发地址")
+    sp.add_argument("--address", required=True)
+    sp.add_argument("--target", required=True)
+    sp.add_argument("--label")
+    add("remove", "删除手动登记的转发地址").add_argument("--address", required=True)
+    add("disconnect", "删掉钥匙串里的 Cloudflare 令牌")
+    return p
+
+
+COMMANDS = {"status": cmd_status, "login": cmd_login, "connect": cmd_connect, "sync": cmd_sync, "list": cmd_list, "label": cmd_label,
+            "add": cmd_add, "remove": cmd_remove, "disconnect": cmd_disconnect}
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw = sys.argv[1:] if argv is None else argv
+    if raw and raw[0] == "alias":
+        raw = raw[1:]
+    args = build_parser().parse_args(raw)
+    try:
+        result = COMMANDS[args.cmd](args)
+    except AliasError as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

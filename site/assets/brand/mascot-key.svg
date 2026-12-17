@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 260" role="img" aria-labelledby="t">
+  <!-- PLACEHOLDER 占位稿：吉祥物按 logo 形态 C「圆顶小门」画的黑白版，拿着钥匙守门。定稿后直接替换本文件（240×260，透明底）。 -->
+  <title id="t">Wicket 吉祥物拿钥匙（占位稿 placeholder）</title>
+  <ellipse cx="120" cy="246" rx="82" ry="8" fill="#111111" opacity=".08"/>
+  <g transform="translate(-8 20)">
+    <path d="M128 44 C194 44 216 96 216 150 V216 H40 V150 C40 96 62 44 128 44 Z" fill="#ffffff" stroke="#111111" stroke-width="8" stroke-linejoin="round"/>
+    <path d="M122 216 V179 A19 19 0 0 1 160 179 V216 Z" fill="#111111"/>
+  </g>
+  <path d="M88 112l18 5M152 112l-18 5" stroke="#111111" stroke-width="4.5" stroke-linecap="round"/>
+  <ellipse cx="100" cy="134" rx="8.5" ry="9.5" fill="#111111"/>
+  <ellipse cx="140" cy="134" rx="8.5" ry="9.5" fill="#111111"/>
+  <circle cx="103" cy="130" r="2.8" fill="#ffffff"/>
+  <circle cx="143" cy="130" r="2.8" fill="#ffffff"/>
+  <ellipse cx="82" cy="154" rx="11" ry="6" fill="#e8859b" opacity=".6"/>
+  <ellipse cx="158" cy="154" rx="11" ry="6" fill="#e8859b" opacity=".6"/>
+  <path d="M112 156h16" stroke="#111111" stroke-width="4.5" stroke-linecap="round"/>
+  <!-- 钥匙 -->
+  <path d="M58 200h52M96 200v12M106 200v9" fill="none" stroke="#111111" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="44" cy="200" r="15" fill="#ffffff" stroke="#111111" stroke-width="7"/>
+  <circle cx="44" cy="200" r="4.5" fill="#111111"/>
+</svg>

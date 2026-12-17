@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.DS_Store
+
+# Claude Code 本地目录（worktree 与本地设置），不入库
+.claude/
+
+# 官网社交视频由 site/scripts/record.mjs 生成，体积大，不入库
+site/assets/video/*.mp4
+
+# wrangler 本地缓存，不入库
+.wrangler/

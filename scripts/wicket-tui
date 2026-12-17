@@ -1,0 +1,488 @@
+#!/usr/bin/env python3
+"""wicket-tui · wicket 的终端界面。
+
+跟 CLI 共享同一套取数逻辑（scripts/wicket 里的 fetch_messages / fetch_body /
+collect_accounts），所以「TUI 看到的」和「CLI 输出的」永远是同一份数据 —— 不会出现
+两套实现走偏的情况。Agent 用 `wicket ... --json` 拿到的也是这份。
+
+界面（curses，纯标准库）：
+    ┌ 账号栏 ─────────────────────────────┐
+    │ 4 个账号 · 3 Gmail · 未读 12          │
+    └───────────────────────────────────────┘
+    ┌ 邮件列表 ──────────┬ 正文 ────────────┐
+    │ ▸ 主题  发件人  时间 │ 正文内容…        │
+    └────────────────────┴──────────────────┘
+    / 搜索   r 刷新   m 标记已读   q 退出
+
+快捷键：
+    ↑/↓ 或 j/k   选邮件      Enter  打开正文
+    /            搜索        Esc   退出搜索/回列表
+    r            刷新        m     标记已读
+    a            切换账号    q     退出
+    1-9          快速切账号
+"""
+from __future__ import annotations
+
+import curses
+import importlib.util
+import os
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+WICKET_PATH = HERE / "wicket"
+
+
+def load_wicket():
+    """把 wicket 脚本加载成模块（它没有 .py 后缀）。"""
+    spec = importlib.util.spec_from_loader("wicket_tui", loader=None)
+    module = importlib.util.module_from_spec(spec)
+    module.__file__ = str(WICKET_PATH)
+    exec(compile(WICKET_PATH.read_text(encoding="utf-8"), str(WICKET_PATH), "exec"),
+         module.__dict__)
+    return module
+
+
+# 终端配色（用色号而不是硬编码 RGB：终端主题千差万别，硬编码颜色在暗色/亮色主题下都难看）
+C_DIM, C_SUB, C_ACCENT, C_SEL, C_OK, C_WARN = 1, 2, 3, 4, 5, 6
+
+# 每页拉多少封。Apple Mail 通道读属性是逐封懒加载（2-3 秒一封），拉太多首屏会卡。
+LIMIT = int(os.environ.get("MAILTUI_LIMIT", "12"))
+
+
+def safe_addstr(win, y, x, text, attr=0):
+    """往窗口写字，越界不炸（curses 在小窗口下会抛异常）。"""
+    try:
+        win.addstr(y, x, text, attr)
+    except curses.error:
+        pass
+
+
+def clip(text: str, width: int) -> str:
+    """按显示宽度截断（CJK 占两列）。"""
+    if width <= 0:
+        return ""
+    out, used = [], 0
+    for ch in text:
+        w = 2 if ord(ch) > 0x2E80 else 1
+        if used + w > width:
+            break
+        out.append(ch)
+        used += w
+    return "".join(out)
+
+
+def disp_width(text: str) -> int:
+    return sum(2 if ord(ch) > 0x2E80 else 1 for ch in text)
+
+
+def account_label(acc: dict, width: int = 16) -> str:
+    """账号的短标签。
+
+    不能直接取 @ 前的部分 —— 多个邮箱的本地部分可能相同，
+    三个标签会一模一样。所以取「@ 前缀 + 域名首段」来区分。
+    """
+    email = acc.get("email") or acc.get("key") or ""
+    local, _, domain = email.partition("@")
+    if domain:
+        tag = f"{local[:6]}@{domain.split('.')[0]}"
+    else:
+        tag = local
+    return clip(tag, width)
+
+
+class Tui:
+    def __init__(self, stdscr, mc):
+        self.win = stdscr
+        self.mc = mc
+        self.accounts = []
+        self.account_index = 0
+        self.messages = []
+        self.selected = 0
+        self.offset = 0
+        self.query = ""
+        self.searching = False
+        self.status = ""
+        self.body_cache = {}
+        self.viewing_body = False
+        self.curses = curses
+
+    # ---------- 数据 ----------
+
+    def current_account(self):
+        if not self.accounts:
+            return None
+        return self.accounts[self.account_index]
+
+    def load_accounts(self):
+        try:
+            self.accounts = self.mc.collect_accounts()
+        except Exception as exc:  # noqa: BLE001 - 界面不能因为一次失败就崩
+            self.status = f"读取账号失败: {exc}"
+            self.accounts = []
+
+    def load_messages(self):
+        acc = self.current_account()
+        if not acc:
+            self.messages = []
+            return
+        self.status = "加载中…"
+        self.win.timeout(100)
+        self.win.refresh()
+        try:
+            if self.query:
+                rows = self.mc.fetch_messages(acc, "INBOX", LIMIT, self.query, "subject")
+            else:
+                rows = self.mc.fetch_messages(acc, "INBOX", LIMIT)
+            self.messages = rows
+            self.selected = 0
+            self.offset = 0
+            self.body_cache.clear()
+            self.status = f"{len(rows)} 封" if rows else "没有邮件"
+        except Exception as exc:  # noqa: BLE001
+            self.messages = []
+            self.status = f"加载失败: {exc}"
+
+    # ---------- 绘制 ----------
+
+    def draw(self):
+        self.win.erase()
+        h, w = self.win.getmaxyx()
+        if h < 10 or w < 50:
+            safe_addstr(self.win, 0, 0, "窗口太小，请放大终端（至少 50×10）")
+            self.win.refresh()
+            return
+
+        self.draw_header(w)
+
+        body_h = 0
+        list_w = min(62, max(38, w // 2))
+        list_top = 3
+        list_h = h - list_top - 3
+        if list_h < 3:
+            list_h = 3
+        body_w = w - list_w - 1
+
+        self.draw_list(list_top, list_h, list_w)
+        if body_w > 10:
+            self.draw_body(list_top, list_h, list_w + 1, body_w)
+        else:
+            body_h = 0
+
+        self.draw_footer(h, w)
+        self.win.refresh()
+
+    def draw_header(self, w):
+        acc = self.current_account()
+        gmail = sum(1 for a in self.accounts if a.get("gmail"))
+        title = f" wicket · 邮箱管家 "
+        safe_addstr(self.win, 0, 0, clip(title, w), curses.color_pair(C_ACCENT) | curses.A_BOLD)
+        info = f"{len(self.accounts)} 个账号 · {gmail} Gmail"
+        safe_addstr(self.win, 0, w - disp_width(info) - 1, info,
+                    curses.color_pair(C_DIM))
+
+        # 账号标签栏
+        x = 2
+        for i, a in enumerate(self.accounts):
+            cell = f" {i+1} {account_label(a)} "
+            attr = curses.color_pair(C_SEL) | curses.A_BOLD if i == self.account_index else curses.color_pair(C_SUB)
+            safe_addstr(self.win, 1, x, clip(cell, w - x - 1), attr)
+            x += disp_width(cell)
+            if x > w - 4:
+                break
+        if acc:
+            chan = {"imap": "IMAP", "mail": "Apple Mail"}.get(acc["channel"], "浏览器")
+            tag = f" [{chan}]"
+            safe_addstr(self.win, 1, max(x, 2), clip(tag, w - x - 2), curses.color_pair(C_DIM))
+
+        rule = "─" * max(0, w - 1)
+        safe_addstr(self.win, 2, 0, rule, curses.color_pair(C_DIM))
+
+    def draw_list(self, top, height, width):
+        safe_addstr(self.win, top, 0, " 邮件", curses.color_pair(C_ACCENT) | curses.A_BOLD)
+        safe_addstr(self.win, top, 8, f"({len(self.messages)})", curses.color_pair(C_DIM))
+
+        if not self.messages:
+            safe_addstr(self.win, top + 2, 2, "（没有邮件）", curses.color_pair(C_DIM))
+            return
+
+        # 滚动窗口：每封邮件占 2 行（主题 + 发件人/日期）
+        visible = max(1, (height - 1) // 2)
+        if self.selected < self.offset:
+            self.offset = self.selected
+        elif self.selected >= self.offset + visible:
+            self.offset = self.selected - visible + 1
+        self.offset = max(0, min(self.offset, max(0, len(self.messages) - visible)))
+
+        for i in range(visible):
+            idx = self.offset + i
+            if idx >= len(self.messages):
+                break
+            m = self.messages[idx]
+            y = top + 1 + i * 2
+            if y + 1 >= top + height:
+                break
+            sel = idx == self.selected
+            # 未读标记：● 已读：·（web 通道拿不到状态，用 ○）
+            if m.get("read") is None:
+                mark = "○"
+            elif m.get("read"):
+                mark = "·"
+            else:
+                mark = "●"
+
+            date = (m.get("date") or "")[:16]
+            subj = m.get("subject") or "(无主题)"
+            sender = (m.get("sender") or "")[:20]
+            # 两行布局：第一行主题独占（宽度全给它），第二行发件人 + 日期
+            if sel:
+                attr = curses.color_pair(C_SEL) | curses.A_REVERSE
+                sub_attr = curses.color_pair(C_SEL)
+            else:
+                # 未读用黄色（跟 CLI 的 warn 一致）；已读用默认色
+                attr = curses.color_pair(C_WARN) | curses.A_BOLD if m.get("read") is False else 0
+                sub_attr = curses.color_pair(C_DIM)
+            safe_addstr(self.win, y, 0, clip(f" {mark} {subj}", width - 1), attr)
+            safe_addstr(self.win, y + 1, 2, clip(f"{sender}  {date}", width - 3), sub_attr)
+
+    def draw_body(self, top, height, x, width):
+        m = self.messages[self.selected] if self.messages else None
+        safe_addstr(self.win, top, x, " 正文", curses.color_pair(C_ACCENT) | curses.A_BOLD)
+        if not m:
+            return
+        safe_addstr(self.win, top, x + 6, f"#{m['index']}", curses.color_pair(C_DIM))
+        safe_addstr(self.win, top + 1, x, "─" * max(0, width - 1), curses.color_pair(C_DIM))
+        if self.viewing_body:
+            body = self.body_cache.get(self.selected)
+            if body is None:
+                acc = self.current_account()
+                self.status = "读取正文…"
+                self.win.timeout(100)
+                self.win.refresh()
+                try:
+                    body = self.mc.fetch_body(acc, m)
+                except Exception as exc:  # noqa: BLE001
+                    body = f"（读取失败：{exc}）"
+                self.body_cache[self.selected] = body
+                self.status = ""
+            lines = body.splitlines() or ["（空）"]
+        else:
+            lines = [
+                f"主题: {m.get('subject','')}",
+                f"发件人: {m.get('sender','')}",
+                f"时间: {m.get('date','')}",
+                f"账号: {m.get('account','')}",
+                "",
+                "按 Enter 读正文",
+            ]
+        for i, line in enumerate(lines[:height - 3]):
+            safe_addstr(self.win, top + 2 + i, x + 1, clip(line, width - 3),
+                        curses.color_pair(C_SUB))
+
+    def draw_footer(self, h, w):
+        y = h - 2
+        rule = "─" * max(0, w - 1)
+        safe_addstr(self.win, y, 0, rule, curses.color_pair(C_DIM))
+        if self.searching:
+            prompt = f" 搜索: {self.query}▏"
+            safe_addstr(self.win, h - 1, 0, clip(prompt, w - 1),
+                        curses.color_pair(C_ACCENT) | curses.A_BOLD)
+            return
+        keys = " ↑↓/jk 选择  Enter 正文  / 搜索  a 切账号  m 标记已读  r 刷新  q 退出 "
+        safe_addstr(self.win, h - 1, 0, clip(keys, w - 1), curses.color_pair(C_DIM))
+        if self.status:
+            msg = f" {self.status} "
+            safe_addstr(self.win, h - 1, max(0, w - disp_width(msg) - 1), msg,
+                        curses.color_pair(C_WARN))
+
+    # ---------- 交互 ----------
+
+    def loop(self):
+        self.load_accounts()
+        self.load_messages()
+        while True:
+            self.draw()
+            ch = self.win.getch()
+            if ch == -1:
+                continue
+            if self.searching:
+                if ch in (27,):  # Esc
+                    self.searching = False
+                    self.query = ""
+                elif ch in (10, 13):  # Enter
+                    self.searching = False
+                    self.load_messages()
+                elif ch in (8, 127, curses.KEY_BACKSPACE):
+                    self.query = self.query[:-1]
+                elif 32 <= ch < 127:
+                    self.query += chr(ch)
+                continue
+            if ch in (ord("q"),):
+                return
+            if ch in (ord("j"), curses.KEY_DOWN):
+                self.selected = min(self.selected + 1, len(self.messages) - 1) if self.messages else 0
+                self.viewing_body = False
+            elif ch in (ord("k"), curses.KEY_UP):
+                self.selected = max(self.selected - 1, 0)
+                self.viewing_body = False
+            elif ch in (10, 13):
+                self.viewing_body = True
+            elif ch == ord("/"):
+                self.searching = True
+                self.query = ""
+            elif ch == ord("r"):
+                self.load_messages()
+            elif ch == ord("a"):
+                if self.accounts:
+                    self.account_index = (self.account_index + 1) % len(self.accounts)
+                    self.load_messages()
+            elif ch == ord("m"):
+                self.mark_selected()
+            elif ord("1") <= ch <= ord("9"):
+                idx = ch - ord("1")
+                if idx < len(self.accounts):
+                    self.account_index = idx
+                    self.load_messages()
+
+    def mark_selected(self):
+        """标记选中邮件为已读（mail 与 web 两条通道都支持，走 CLI 同一个 mark_read）。"""
+        if not self.messages:
+            return
+        m = self.messages[self.selected]
+        acc = self.current_account()
+        try:
+            self.mc.mark_read(acc, m["index"], True, m.get("folder") or "INBOX", uid=m.get("uid"))
+            m["read"] = True
+            self.status = "已标记为已读"
+        except Exception as exc:  # noqa: BLE001
+            self.status = f"标记失败: {exc}"
+
+
+def dump_text(mc, account_filter: str = "", query: str = "") -> str:
+    """非交互渲染：把界面画成纯文本。
+
+    用途：
+    - 测试（不开真终端也能验证布局）
+    - 脚本化体检（`wicket-tui --dump` 看当前长什么样）
+    """
+    tui = Tui.__new__(Tui)
+    tui.win = None
+    tui.mc = mc
+    tui.accounts = mc.collect_accounts()
+    tui.account_index = 0
+    tui.messages = []
+    tui.selected = 0
+    tui.offset = 0
+    tui.query = query
+    tui.searching = False
+    tui.status = ""
+    tui.body_cache = {}
+    tui.viewing_body = False
+    if account_filter:
+        for i, a in enumerate(tui.accounts):
+            if account_filter in a["key"]:
+                tui.account_index = i
+                break
+    acc = tui.current_account()
+    if acc:
+        # 跟交互版 load_messages 一样：单个账号读失败只显示错误，不让整个界面崩掉
+        try:
+            tui.messages = mc.fetch_messages(acc, "INBOX", LIMIT, query or None, "subject")
+        except mc.WicketError as exc:
+            tui.messages = []
+            tui.status = f"读取失败：{exc}"
+    return render_text(tui, 120, 40)
+
+
+def render_text(tui, width: int, height: int) -> str:
+    """把 Tui 的绘制逻辑渲染成纯文本行（跟 curses 版共用同一套布局判断）。
+
+    颜色跟 curses 版一致（复用 wicket 的 COLOR 表）—— 静态渲染必须长得跟真终端
+    一样，否则「dump 看着好、真跑不好看」，调试就失去意义了。
+    """
+    mc = tui.mc
+    lines = []
+    acc = tui.current_account()
+    gmail = sum(1 for a in tui.accounts if a.get("gmail"))
+
+    def cc(text, name):
+        return mc.c(text, name, True)
+
+    title = " wicket · 邮箱管家 "
+    info = f"{len(tui.accounts)} 个账号 · {gmail} Gmail"
+    gap = max(1, width - disp_width(title) - disp_width(info) - 1)
+    lines.append(cc(title, "accent") + " " * gap + cc(info, "dim"))
+
+    bar = []
+    for i, a in enumerate(tui.accounts):
+        mark = "●" if i == tui.account_index else "○"
+        cell = f"{mark} {account_label(a)}"
+        bar.append(cc(cell, "accent") if i == tui.account_index else cc(cell, "sub"))
+    chan = ""
+    if acc:
+        chan = " [" + {"imap": "IMAP", "mail": "Apple Mail"}.get(acc["channel"], "浏览器") + "]"
+    lines.append("  " + "  ".join(bar) + cc(chan, "dim"))
+    lines.append(cc("─" * (width - 1), "dim"))
+
+    list_w = min(62, max(38, width // 2))
+    list_top = 3
+    list_h = height - list_top - 3
+    lines.append(cc(" 邮件", "accent") + cc(f"({len(tui.messages)})", "dim")
+                 + " " * 4 + cc("正文", "accent"))
+
+    if not tui.messages:
+        lines.append(cc("（没有邮件）", "dim"))
+    for i, m in enumerate(tui.messages):
+        if i >= (list_h - 1) // 2:
+            break
+        mark, color = mc.read_mark(m.get("read"))
+        date = (m.get("date") or "")[:16]
+        sender = (m.get("sender") or "")[:20]
+        subj = m.get("subject") or "(无主题)"
+        prefix = "▶" if i == tui.selected else " "
+        subject = cc(subj, "bold") if m.get("read") is False else subj
+        lines.append(f"{cc(prefix, 'accent')} {cc(mark, color)} {subject}")
+
+        lines.append(cc(f"    {sender}  {date}", "dim"))
+    lines.append(cc("─" * (width - 1), "dim"))
+    lines.append(cc(" ↑↓/jk 选择  Enter 正文  / 搜索  a 切账号  m 标记已读  r 刷新  q 退出", "dim"))
+    return "\n".join(lines)
+
+
+def run_tui(stdscr, mc):
+    curses.curs_set(0)
+    stdscr.keypad(True)
+    if curses.has_colors():
+        curses.start_color()
+        curses.use_default_colors()
+        curses.init_pair(C_DIM, curses.COLOR_WHITE, -1)
+        curses.init_pair(C_SUB, curses.COLOR_CYAN, -1)
+        curses.init_pair(C_ACCENT, curses.COLOR_MAGENTA, -1)
+        curses.init_pair(C_SEL, curses.COLOR_BLACK, curses.COLOR_CYAN)
+        curses.init_pair(C_OK, curses.COLOR_GREEN, -1)
+        curses.init_pair(C_WARN, curses.COLOR_YELLOW, -1)
+    Tui(stdscr, mc).loop()
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    mc = load_wicket()
+    if args and args[0] == "--dump":
+        account = ""
+        query = ""
+        for a in args[1:]:
+            if a.startswith("--account="):
+                account = a.split("=", 1)[1]
+            elif a.startswith("--query="):
+                query = a.split("=", 1)[1]
+        print(dump_text(mc, account, query))
+        return 0
+    try:
+        curses.wrapper(run_tui, mc)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

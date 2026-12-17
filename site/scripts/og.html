@@ -1,0 +1,57 @@
+<!doctype html>
+<!-- og.png / README banner 的画板。由 site/scripts/og.mjs 截图，不给人直接访问。
+     参数：?lang=en 英文；?w=1200&h=630 画布尺寸。吉祥物和 logo 用 assets/brand 里的插槽文件，定稿后重跑 og.mjs 即可。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>og</title>
+<link rel="stylesheet" href="../style.css">
+<style>
+  html, body { margin: 0; background: transparent; }
+  .board {
+    width: var(--w); height: var(--h); position: relative; overflow: hidden;
+    background: var(--bg); display: grid; grid-template-columns: 1.6fr 1fr; align-items: center;
+    padding: 0 72px; box-sizing: border-box; font-family: var(--font); color: var(--tx);
+  }
+  .board::before { /* 背后的大门 */
+    content: ""; position: absolute; right: 40px; bottom: -2px; width: 44%; height: 86%;
+    border-radius: 50% 50% 0 0 / 49% 49% 0 0;
+    background:
+      repeating-linear-gradient(90deg, transparent 0 calc(12.5% - 2px), rgb(var(--m) / .25) calc(12.5% - 2px) 12.5%),
+      linear-gradient(180deg, rgb(var(--m) / .38), rgb(var(--m) / .18));
+    border: 2px solid rgb(var(--m) / .6); border-bottom: 0;
+  }
+  .brand { display: flex; align-items: center; gap: 14px; font: 700 34px/1 var(--display); }
+  .brand img { width: 56px; height: 56px; }
+  h1 { margin-top: 34px; font-size: 68px; white-space: nowrap; font-weight: 800; line-height: 1.08; letter-spacing: -.02em; }
+  h1 em { font-style: normal; color: var(--accent); background: linear-gradient(transparent 72%, color-mix(in oklch, var(--accent) 16%, var(--bg)) 72% 92%, transparent 92%); }
+  p { margin-top: 26px; font-size: 26px; color: var(--muted); line-height: 1.5; }
+  .tags { display: flex; gap: 10px; margin-top: 30px; }
+  .tags span { font-size: 19px; font-weight: 600; padding: 8px 16px; border-radius: 99px; background: var(--sf); border: 1px solid var(--line); }
+  .mascot { position: relative; z-index: 1; justify-self: center; align-self: end; width: 330px; margin-bottom: 34px; }
+  html[lang="en"] h1 { font-size: 54px; }
+  html[lang="en"] p { font-size: 24px; }
+  .mascot { width: 290px; }
+</style>
+</head>
+<body>
+<div class="board">
+  <div>
+    <div class="brand"><img src="../assets/brand/logo.svg" alt="">Wicket</div>
+    <h1 data-zh="你和你的 Agent，<br><em>共用一个邮箱。</em>" data-en="The Mac mail app<br><em>for you and your agents.</em>"></h1>
+    <p data-zh="开源免费。你走大门：所有邮箱一个窗口；<br>Agent 走小门：读信、写草稿，先问过你。" data-en="Free and open source. Every inbox in one window;<br>your agents read and draft after you say yes."></p>
+    <div class="tags"><span>macOS</span><span data-zh="MIT 开源" data-en="MIT"></span><span>MCP</span></div>
+  </div>
+  <img class="mascot" src="../assets/brand/mascot-hello.svg" alt="">
+</div>
+<script>
+  const q = new URLSearchParams(location.search);
+  const en = q.get("lang") === "en";
+  document.documentElement.lang = en ? "en" : "zh-CN";
+  document.documentElement.dataset.scheme = "light";
+  document.querySelector(".board").style.cssText += `--w:${q.get("w") || 1200}px;--h:${q.get("h") || 630}px`;
+  for (const el of document.querySelectorAll("[data-zh]")) el.innerHTML = en ? el.dataset.en : el.dataset.zh;
+</script>
+</body>
+</html>

@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""wicket-feedback：本机问题反馈收件箱。
+
+`wicket feedback <add|list|show|resolve> --json`，契约见 docs/feedback.md。
+
+- 桌面端报错旁的「反馈」按钮一点，就把截图 + 场景 + 最近执行的命令 + 运行环境打成一份，存到这里。
+- 只存在本机 ~/.config/wicket/feedback/<id>/（目录 700、文件 600），不上传；修问题的人（或 Agent）用
+  `wicket feedback list / show` 读，修好了 `resolve`。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import shutil
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+MAX_REPORT_BYTES = 512 * 1024
+MAX_ITEMS = 500
+ID_RE = re.compile(r"^fb_\d{8}-\d{6}-[0-9a-f]{4}$")
+SHOT_NAME_RE = re.compile(r"^wicket-feedback-[\w.-]+\.png$")
+
+
+class FeedbackError(Exception):
+    pass
+
+
+def root_dir() -> Path:
+    env = os.environ.get("WICKET_FEEDBACK_DIR")
+    return Path(env).expanduser() if env else Path.home() / ".config" / "wicket" / "feedback"
+
+
+def ensure_root() -> Path:
+    root = root_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    os.chmod(root, 0o700)
+    return root
+
+
+def now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def write_private(path: Path, data: dict) -> None:
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def item_dir(fid: str) -> Path:
+    if not ID_RE.match(fid or ""):
+        raise FeedbackError(f"反馈编号不对：{fid}")
+    d = root_dir() / fid
+    if not (d / "report.json").is_file():
+        raise FeedbackError(f"没有这条反馈：{fid}")
+    return d
+
+
+def load_item(d: Path) -> dict:
+    with open(d / "report.json", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def take_screenshot(raw: str, dest: Path) -> bool:
+    """只收桌面端刚截的那张临时图（系统临时目录里 wicket-feedback-*.png），搬进反馈目录。
+
+    限定来源，是为了不让这个入口被拿去搬走任意文件。
+    """
+    src = Path(raw).expanduser()
+    try:
+        src_real = src.resolve(strict=True)
+    except OSError:
+        raise FeedbackError(f"截图文件不存在：{raw}") from None
+    tmp_real = Path(tempfile.gettempdir()).resolve()
+    if src_real.parent != tmp_real or not SHOT_NAME_RE.match(src_real.name) or not src_real.is_file():
+        raise FeedbackError("截图只能是桌面端刚截的临时图片")
+    shutil.move(str(src_real), dest)
+    os.chmod(dest, 0o600)
+    return True
+
+
+def summary(item: dict) -> dict:
+    report = item.get("report") or {}
+    scene = report.get("scene") or {}
+    return {
+        "id": item["id"],
+        "created_at": item["created_at"],
+        "status": item.get("status", "open"),
+        "scene": scene.get("path") or scene.get("page") or "",
+        "error": str(report.get("error") or "")[:200],
+        "screenshot": bool(item.get("screenshot")),
+    }
+
+
+def all_items() -> list[tuple[Path, dict]]:
+    root = root_dir()
+    if not root.is_dir():
+        return []
+    out = []
+    for d in root.iterdir():
+        if ID_RE.match(d.name) and (d / "report.json").is_file():
+            try:
+                out.append((d, load_item(d)))
+            except (OSError, ValueError):
+                continue
+    out.sort(key=lambda p: p[1].get("created_at", ""), reverse=True)
+    return out
+
+
+def prune() -> None:
+    """超过 MAX_ITEMS 条时，先删最旧的已解决的，再删最旧的。"""
+    items = all_items()
+    extra = len(items) - MAX_ITEMS
+    if extra <= 0:
+        return
+    order = [p for p in reversed(items) if p[1].get("status") == "resolved"] + \
+            [p for p in reversed(items) if p[1].get("status") != "resolved"]
+    for d, _ in order[:extra]:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+# ---------- 命令 ----------
+
+def cmd_add(args) -> Any:
+    text = sys.stdin.read(MAX_REPORT_BYTES + 1)
+    if len(text.encode("utf-8")) > MAX_REPORT_BYTES:
+        raise FeedbackError("反馈内容太大（上限 512KB）")
+    try:
+        report = json.loads(text or "{}")
+    except ValueError:
+        raise FeedbackError("标准输入不是合法的 JSON") from None
+    if not isinstance(report, dict) or not (report.get("error") or report.get("note")):
+        raise FeedbackError("反馈至少要有 error 或 note")
+    root = ensure_root()
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    fid = f"fb_{stamp}-{secrets.token_hex(2)}"
+    d = root / fid
+    d.mkdir(mode=0o700)
+    shot = False
+    shot_error = ""
+    if args.screenshot:
+        try:
+            shot = take_screenshot(args.screenshot, d / "screenshot.png")
+        except FeedbackError as exc:
+            shot_error = str(exc)  # 截图有问题不拦反馈，记下原因
+    item = {
+        "id": fid, "created_at": now_iso(), "status": "open",
+        "screenshot": "screenshot.png" if shot else None,
+        "screenshot_error": shot_error or None,
+        "report": report,
+    }
+    write_private(d / "report.json", item)
+    prune()
+    return {"ok": True, "id": fid, "dir": str(d), "screenshot": shot}
+
+
+def cmd_list(args) -> Any:
+    items = [summary(it) for _, it in all_items()]
+    if not args.all:
+        items = [i for i in items if i["status"] == "open"]
+    return {"items": items[: max(1, args.limit)], "total": len(items)}
+
+
+def cmd_show(args) -> Any:
+    d = item_dir(args.id)
+    item = load_item(d)
+    if item.get("screenshot"):
+        item["screenshot_path"] = str(d / item["screenshot"])
+    return item
+
+
+def cmd_resolve(args) -> Any:
+    d = item_dir(args.id)
+    item = load_item(d)
+    item["status"] = "resolved"
+    item["resolved_at"] = now_iso()
+    if args.note:
+        item["resolution"] = args.note[:2000]
+    write_private(d / "report.json", item)
+    return {"ok": True, "item": summary(item)}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="wicket feedback", description="本机问题反馈：报错现场、截图和诊断信息")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def add(name, help_):
+        sp = sub.add_parser(name, help=help_)
+        sp.add_argument("--json", action="store_true", help="JSON 输出（默认也是 JSON）")
+        return sp
+
+    add("add", "记一条反馈：stdin 给报告 JSON（至少有 error 或 note）").add_argument(
+        "--screenshot", help="桌面端刚截的临时图片，会搬进这条反馈的目录")
+    sp = add("list", "列出反馈，默认只列没解决的")
+    sp.add_argument("--all", action="store_true", help="连已解决的一起列")
+    sp.add_argument("--limit", type=int, default=50)
+    add("show", "看一条反馈的完整内容").add_argument("--id", required=True)
+    sp = add("resolve", "标记为已解决")
+    sp.add_argument("--id", required=True)
+    sp.add_argument("--note", default="", help="怎么解决的")
+    return p
+
+
+COMMANDS = {"add": cmd_add, "list": cmd_list, "show": cmd_show, "resolve": cmd_resolve}
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw = sys.argv[1:] if argv is None else argv
+    if raw and raw[0] == "feedback":
+        raw = raw[1:]
+    args = build_parser().parse_args(raw)
+    try:
+        result = COMMANDS[args.cmd](args)
+    except FeedbackError as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,684 @@
+#!/usr/bin/env python3
+"""wicket-contacts：本机通讯录。
+
+`wicket contacts <list|lookup|add|update|remove> --json`，契约见 docs/contacts.md。
+
+- 一个联系人可以有多个邮箱，另外可记手机号、微信号、公司、备注。
+- 只存在本机 ~/.config/wicket/contacts.json（权限 600），不上传、不同步；Agent 经 MCP 读不到。
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import secrets
+import sys
+import time
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+EMAIL_RE = re.compile(r"^[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[^@\s,;<>\"]+$")
+PHONE_RE = re.compile(r"^[0-9+\-() ]{3,30}$")
+WECHAT_RE = re.compile(r"^[\w\-.@]{1,40}$")
+TEXT_FIELDS = {"name": 80, "phone": 30, "wechat": 40, "company": 80, "note": 1000}
+MAX_EMAILS = 10
+MAX_CONTACTS = 5000
+
+
+class ContactsError(Exception):
+    pass
+
+
+# ---------- 存储 ----------
+
+def config_path() -> Path:
+    env = os.environ.get("WICKET_CONTACTS_CONFIG")
+    return Path(env).expanduser() if env else Path.home() / ".config" / "wicket" / "contacts.json"
+
+
+def load() -> dict:
+    path = config_path()
+    if not path.exists():
+        return {"version": 1, "contacts": []}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ContactsError(f"读不了 {path}") from None
+    if not isinstance(data, dict):
+        return {"version": 1, "contacts": []}
+    data["contacts"] = [c for c in data.get("contacts") or [] if isinstance(c, dict) and c.get("id")]
+    return data
+
+
+def save(data: dict) -> None:
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+@contextmanager
+def locked():
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_suffix(".lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+# ---------- 校验 ----------
+
+def normalize_email(raw: str) -> str:
+    """接受「张三 <a@b.com>」或裸地址，统一成小写裸地址。"""
+    text = str(raw or "").strip()
+    m = re.search(r"<([^<>]+)>\s*$", text)
+    if m:
+        text = m.group(1).strip()
+    return text.lower()
+
+
+def clean(patch: dict, base: dict | None = None) -> dict:
+    if not isinstance(patch, dict):
+        raise ContactsError("标准输入应是 JSON 对象")
+    out = dict(base or {})
+    for field, limit in TEXT_FIELDS.items():
+        if field not in patch:
+            continue
+        value = str(patch[field] or "").strip()
+        if len(value) > limit:
+            raise ContactsError(f"{field} 太长（最多 {limit} 个字）")
+        if field == "phone" and value and not PHONE_RE.match(value):
+            raise ContactsError(f"手机号格式不对：{value}")
+        if field == "wechat" and value and not WECHAT_RE.match(value):
+            raise ContactsError(f"微信号只能是字母、数字、下划线和减号：{value}")
+        out[field] = value
+    if "emails" in patch:
+        raw = patch["emails"]
+        if isinstance(raw, str):
+            raw = re.split(r"[,;\s]+", raw)
+        if not isinstance(raw, list):
+            raise ContactsError("emails 应是列表")
+        emails: list[str] = []
+        for item in raw:
+            email = normalize_email(item)
+            if not email:
+                continue
+            if not EMAIL_RE.match(email):
+                raise ContactsError(f"邮箱格式不对：{item}")
+            if email not in emails:
+                emails.append(email)
+        if len(emails) > MAX_EMAILS:
+            raise ContactsError(f"一个联系人最多 {MAX_EMAILS} 个邮箱")
+        out["emails"] = emails
+    for field in (*TEXT_FIELDS, "emails"):
+        out.setdefault(field, [] if field == "emails" else "")
+    if not out["name"] and not out["emails"]:
+        raise ContactsError("名字和邮箱至少填一个")
+    return out
+
+
+def owner_of(data: dict, email: str, skip_id: str = "") -> dict | None:
+    for c in data["contacts"]:
+        if c["id"] != skip_id and email in c.get("emails", []):
+            return c
+    return None
+
+
+def check_unique(data: dict, contact: dict) -> None:
+    for email in contact["emails"]:
+        other = owner_of(data, email, contact.get("id", ""))
+        if other:
+            raise ContactsError(f"{email} 已经在联系人「{other.get('name') or other['emails'][0]}」里了")
+
+
+def find(data: dict, cid: str) -> dict:
+    for c in data["contacts"]:
+        if c["id"] == cid:
+            return c
+    raise ContactsError(f"没有这个联系人：{cid}")
+
+
+def matches(c: dict, query: str) -> bool:
+    q = query.lower()
+    hay = [c.get("name", ""), c.get("phone", ""), c.get("wechat", ""), c.get("company", ""), c.get("note", ""),
+           *c.get("emails", [])]
+    return any(q in str(h).lower() for h in hay)
+
+
+def sort_key(c: dict) -> tuple:
+    return ((c.get("name") or (c.get("emails") or [""])[0]).lower(),)
+
+
+# ---------- 命令 ----------
+
+def cmd_list(args) -> Any:
+    contacts = load()["contacts"]
+    if args.query:
+        contacts = [c for c in contacts if matches(c, args.query.strip())]
+    contacts = sorted(contacts, key=sort_key)
+    return {"contacts": contacts[: max(1, min(MAX_CONTACTS, args.limit))], "total": len(contacts)}
+
+
+def cmd_lookup(args) -> Any:
+    """写信时用：给一串地址，告诉你哪些已经在通讯录里。"""
+    data = load()
+    found = {}
+    for raw in re.split(r"[,;]+", args.email):
+        email = normalize_email(raw)
+        if email:
+            found[email] = owner_of(data, email)
+    return {"found": found}
+
+
+def read_stdin_json() -> dict:
+    text = sys.stdin.read()
+    try:
+        return json.loads(text or "{}")
+    except ValueError:
+        raise ContactsError("标准输入不是合法的 JSON") from None
+
+
+def cmd_add(args) -> Any:
+    patch = read_stdin_json()
+    with locked():
+        data = load()
+        if len(data["contacts"]) >= MAX_CONTACTS:
+            raise ContactsError(f"通讯录最多 {MAX_CONTACTS} 人")
+        contact = clean(patch)
+        check_unique(data, contact)
+        at = now_iso()
+        contact = {"id": "c_" + secrets.token_hex(6), **contact, "created_at": at, "updated_at": at}
+        data["contacts"].append(contact)
+        save(data)
+    return {"ok": True, "contact": contact}
+
+
+def cmd_update(args) -> Any:
+    patch = read_stdin_json()
+    with locked():
+        data = load()
+        current = find(data, args.id)
+        contact = clean(patch, current)
+        contact["id"] = current["id"]
+        check_unique(data, contact)
+        contact["updated_at"] = now_iso()
+        current.clear()
+        current.update(contact)
+        save(data)
+    return {"ok": True, "contact": current}
+
+
+def cmd_remove(args) -> Any:
+    with locked():
+        data = load()
+        find(data, args.id)
+        data["contacts"] = [c for c in data["contacts"] if c["id"] != args.id]
+        save(data)
+    return {"ok": True}
+
+
+# ---------- 从邮件里找常用联系人 ----------
+
+# ---------- 发件人名单（哪些是平台、哪些是个人邮箱、去哪取图标） ----------
+#
+# 名单不写在代码里：默认条目在同目录的 sender-rules.json，本机追加放 ~/.config/wicket/sender-rules.d/*.json，
+# 字段和匹配规则见 docs/sender-rules.md。桌面端读同一份（经 `wicket contacts sender-rules --json` 拿合并结果）。
+
+RULE_LISTS = {
+    "personal_domains": re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$"),
+    "system_local_parts": re.compile(r"^[a-z0-9][a-z0-9._+-]*$"),
+    "bulk_subdomains": re.compile(r"^[a-z0-9-]+$"),
+    "second_level_labels": re.compile(r"^[a-z]{2,6}$"),
+    "logo_sites": re.compile(r"^([a-z0-9-]+)?$"),
+}
+RULE_SCALARS = {"logo_min_messages": (1, 50)}
+
+
+def rules_dir() -> Path:
+    return config_path().parent / "sender-rules.d"
+
+
+def _check_rules(raw: Any, source: str, errors: list[dict], base: bool) -> dict:
+    """按固定字段校验一份名单文件；坏字段、坏条目跳过并记进 errors，其余照用。"""
+    out: dict[str, Any] = {}
+    if not isinstance(raw, dict):
+        errors.append({"source": source, "error": "顶层要是 JSON 对象"})
+        return out
+    for key, value in raw.items():
+        if key == "version":
+            continue
+        if key in RULE_LISTS:
+            if not isinstance(value, list):
+                errors.append({"source": source, "field": key, "error": "要是字符串数组"})
+                continue
+            good = []
+            for item in value:
+                text = item.strip().lower() if isinstance(item, str) else None
+                if text is None or not RULE_LISTS[key].match(text):
+                    errors.append({"source": source, "field": key, "error": f"条目格式不对：{item!r}"})
+                    continue
+                good.append(text)
+            out[key] = good
+        elif key in RULE_SCALARS:
+            lo, hi = RULE_SCALARS[key]
+            if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
+                errors.append({"source": source, "field": key, "error": f"要是 {lo}–{hi} 的整数"})
+                continue
+            out[key] = value
+        else:
+            errors.append({"source": source, "field": key, "error": "不认识的字段（见 docs/sender-rules.md）"})
+    if base:
+        for key in [*RULE_LISTS, *RULE_SCALARS]:
+            if key not in out:
+                errors.append({"source": source, "field": key, "error": "默认名单缺这个字段"})
+    return out
+
+
+def sender_rules() -> dict:
+    """默认名单 + 本机追加：数组字段取并集（保持先后、去重），数值字段后来的覆盖前面的。"""
+    errors: list[dict] = []
+    base_path = Path(__file__).resolve().parent / "sender-rules.json"
+    try:
+        base = _check_rules(json.loads(base_path.read_text(encoding="utf-8")), str(base_path), errors, True)
+    except (OSError, ValueError) as exc:
+        errors.append({"source": str(base_path), "error": f"读不了：{exc}"})
+        base = {}
+    merged: dict[str, Any] = {k: list(base.get(k, [])) for k in RULE_LISTS}
+    merged.update({k: base.get(k, lo) for k, (lo, _hi) in RULE_SCALARS.items()})
+    sources = [str(base_path)]
+    if rules_dir().is_dir():
+        for f in sorted(rules_dir().glob("*.json")):
+            sources.append(str(f))
+            try:
+                extra = _check_rules(json.loads(f.read_text(encoding="utf-8")), str(f), errors, False)
+            except (OSError, ValueError) as exc:
+                errors.append({"source": str(f), "error": f"读不了：{exc}"})
+                continue
+            for k, v in extra.items():
+                if k in RULE_LISTS:
+                    merged[k] += [x for x in v if x not in merged[k]]
+                else:
+                    merged[k] = v
+    return {**merged, "sources": sources, "errors": errors}
+
+
+_RULES: dict | None = None
+
+
+def rules() -> dict:
+    global _RULES
+    if _RULES is None:
+        _RULES = sender_rules()
+    return _RULES
+
+
+def is_system_local(local: str) -> bool:
+    """no-reply、billing、news.letter 这类平台自动发信前缀：等于名单里的词，或以它开头再接 - _ . + 或数字"""
+    local = local.lower()
+    return any(local == w or (local.startswith(w) and re.match(r"[-_.+0-9]", local[len(w)])) for w in rules()["system_local_parts"])
+
+
+def is_bulk_host(host: str) -> bool:
+    """em1.cloudflare.com、mg.gitlab.com 这类群发子域：第一段等于名单里的词，或词后只跟数字"""
+    first, _, rest = host.lower().partition(".")
+    if "." not in rest:  # 本身就是主域名（mail.ru），不是子域
+        return False
+    return any(first == w or (first.startswith(w) and first[len(w):].isdigit()) for w in rules()["bulk_subdomains"])
+
+
+def cmd_sender_rules(args) -> Any:
+    return sender_rules()
+SENT_HINTS = ("sent", "已发送", "已发邮件", "发件箱")
+# 只扫这两种通道：直连 IMAP 和 Agent Mail 都是本机请求、几秒出结果；
+# Apple Mail（mail）要驱动邮件 App、网页版（web）要开浏览器，太慢也太打扰，跳过并在结果里说明。
+SCAN_CHANNELS = {"imap", "agently", "lark"}
+
+
+def split_display(raw: str) -> tuple[str, str]:
+    """「张三 <a@b.com>」→ ("张三", "a@b.com")；裸地址名字为空。"""
+    text = str(raw or "").strip()
+    m = re.match(r'^"?([^"<]*?)"?\s*<([^<>]+)>\s*$', text)
+    if m:
+        return m.group(1).strip(), m.group(2).strip().lower()
+    return "", text.lower()
+
+
+def split_list(field: str) -> list[str]:
+    # 地址列表按逗号分，但名字里可能带逗号（"Li, Si" <a@b.com>），所以按「地址结尾」切
+    parts = re.findall(r'(?:"[^"]*"|[^,;"])+', str(field or ""))
+    return [p.strip() for p in parts if p.strip()]
+
+
+def _wicket(args: list[str], timeout: int = 90) -> str:
+    """调同目录的 wicket 命令行（App 里打包的和本机装的都是这个布局），返回标准输出。"""
+    import subprocess
+
+    script = Path(__file__).resolve().parent / "wicket"
+    proc = subprocess.run(
+        [sys.executable, str(script), *args], capture_output=True, text=True, timeout=timeout,
+        stdin=subprocess.DEVNULL,
+    )
+    if proc.returncode != 0:
+        lines = (proc.stderr or proc.stdout).strip().splitlines()
+        raise ContactsError(lines[-1] if lines else f"wicket {' '.join(args[:2])} 失败")
+    return proc.stdout
+
+
+def wicket_json(args: list[str], timeout: int = 90) -> Any:
+    return json.loads(_wicket(args, timeout) or "null")
+
+
+def sent_folder(folders: list[str]) -> str | None:
+    for name in folders:
+        low = name.lower()
+        if any(h in low for h in SENT_HINTS) and "draft" not in low and "草稿" not in name:
+            return name
+    return None
+
+
+def scan_account(acc: dict, limit: int) -> dict:
+    """取一个账号收件箱和已发送里最近 limit 封信的发件人 / 收件人。"""
+    key = acc["key"]
+    rows: list[dict] = []
+    rows += wicket_json(["list", "--account", key, "--folder", "INBOX", "--limit", str(limit), "--json"])
+    if acc["channel"] == "agently":
+        sent = "sent"
+    elif acc["channel"] == "lark":
+        sent = None  # 飞书 / Lark 的列表不带收件人，扫已发送拿不到人，只看来信
+    else:
+        names = [ln.strip() for ln in _wicket(["folders", "--account", key], 60).splitlines() if ln.strip()]
+        sent = sent_folder(names)
+    if sent:
+        rows += wicket_json(["list", "--account", key, "--folder", sent, "--limit", str(limit), "--json"])
+    return {"rows": [r for r in rows if isinstance(r, dict) and not r.get("error")], "sent_folder": sent}
+
+
+def tally(scans: list[dict], own: set[str]) -> list[dict]:
+    """把各账号扫到的信汇总成候选人：发过信给他（sent）比他来信（received）更说明是常联系的人。"""
+    people: dict[str, dict] = {}
+
+    def bump(raw: str, field: str, date: str) -> None:
+        name, email = split_display(raw)
+        if not EMAIL_RE.match(email) or email in own or is_system_local(email.split("@", 1)[0]):
+            return
+        p = people.setdefault(email, {"email": email, "names": {}, "sent": 0, "received": 0, "last": ""})
+        p[field] += 1
+        if name and name.lower() != email:
+            p["names"][name] = p["names"].get(name, 0) + 1
+        if date and date > p["last"]:
+            p["last"] = date
+
+    for scan in scans:
+        sent_folder_name = scan.get("sent_folder")
+        for row in scan["rows"]:
+            if sent_folder_name and row.get("folder") == sent_folder_name:
+                for to in split_list(row.get("to", "")):
+                    bump(to, "sent", str(row.get("date", "")))
+            else:
+                bump(row.get("sender", ""), "received", str(row.get("date", "")))
+
+    out = []
+    for p in people.values():
+        names = p.pop("names")
+        p["name"] = max(names, key=names.get) if names else ""
+        domain = p["email"].split("@", 1)[1]
+        # 发过信给他就推荐；只有来信的，要来信够多、又不像群发平台，才预选
+        p["recommended"] = p["sent"] > 0 or (p["received"] >= 3 and not is_bulk_host(domain) and bool(p["name"]))
+        out.append(p)
+    out.sort(key=lambda p: (-p["sent"], -p["received"], p["email"]))
+    return out
+
+
+def cmd_discover(args) -> Any:
+    """扫最近的来信和已发送，列出常联系的人（不写通讯录，挑好了再 import）。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    accounts = [a for a in wicket_json(["accounts", "--json"]) if isinstance(a, dict) and a.get("key")]
+    own = {a["key"].lower() for a in accounts}
+    targets = [a for a in accounts if a.get("channel") in SCAN_CHANNELS]
+    skipped = [{"account": a["key"], "reason": "这类账号扫起来太慢，先跳过"} for a in accounts if a not in targets]
+    limit = max(10, min(500, args.limit))
+    done: list[tuple[dict, dict]] = []
+    errors = []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = {pool.submit(scan_account, a, limit): a for a in targets}
+        for fut, acc in futures.items():
+            try:
+                done.append((acc, fut.result()))
+            except Exception as exc:  # 一个账号连不上不影响别的账号
+                errors.append({"account": acc["key"], "error": str(exc)})
+    scans = [s for _, s in done]
+    # 已发送里的发件人都是自己（含转发地址、别名），也不推荐
+    for s in scans:
+        for row in s["rows"]:
+            if s.get("sent_folder") and row.get("folder") == s["sent_folder"]:
+                own.add(split_display(row.get("sender", ""))[1])
+    data = load()
+    candidates = []
+    for p in tally(scans, own):
+        p["saved"] = owner_of(data, p["email"]) is not None
+        candidates.append(p)
+    fresh = [c for c in candidates if not c["saved"]][: max(1, args.max)]
+    return {
+        "candidates": fresh,
+        "saved_already": sum(1 for c in candidates if c["saved"]),
+        "scanned": [{"account": a["key"], "messages": len(s["rows"]), "sent_folder": s.get("sent_folder")} for a, s in done],
+        "errors": errors,
+        "skipped": skipped,
+    }
+
+
+def cmd_import(args) -> Any:
+    """批量加：stdin 给 {contacts: [{name, emails}]}；已在通讯录里的地址跳过，不报错。"""
+    items = read_stdin_json().get("contacts")
+    if not isinstance(items, list) or not items:
+        raise ContactsError("contacts 要是非空列表")
+    added, skipped = [], []
+    with locked():
+        data = load()
+        for raw in items[:MAX_CONTACTS]:
+            try:
+                contact = clean(raw if isinstance(raw, dict) else {})
+            except ContactsError as exc:
+                skipped.append({"emails": (raw or {}).get("emails") if isinstance(raw, dict) else None, "reason": str(exc)})
+                continue
+            fresh = [e for e in contact["emails"] if owner_of(data, e) is None]
+            if not fresh:
+                skipped.append({"emails": contact["emails"], "reason": "已在通讯录里"})
+                continue
+            if len(data["contacts"]) >= MAX_CONTACTS:
+                skipped.append({"emails": contact["emails"], "reason": f"通讯录最多 {MAX_CONTACTS} 人"})
+                continue
+            contact["emails"] = fresh
+            at = now_iso()
+            contact = {"id": "c_" + secrets.token_hex(6), **contact, "created_at": at, "updated_at": at}
+            data["contacts"].append(contact)
+            added.append(contact)
+        if added:
+            save(data)
+    return {"ok": True, "added": added, "skipped": skipped}
+
+
+# ---------- 发件方的平台 logo（常来往的公司 / 服务，给头像用） ----------
+#
+# 只按发件地址的主域名去对方官网取它自己声明的图标（复用身份验证器取图标的逻辑），不经过任何第三方图标服务，
+# 所以没人能拿到你在跟谁通信的名单。取到的存在 ~/.config/wicket/sender-logos/（600），取不到的记一笔，7 天内不再试。
+
+LOGO_MISS_TTL = 7 * 86400
+LOGO_MISSES_VERSION = 2  # 取图标的规则变了就加一：旧版本记下的「取不到」作废，重新试一次
+LOGO_BATCH = 12
+_HOST_RE = re.compile(r"^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+_BLOCKED_SUFFIX = (".local", ".localhost", ".internal", ".lan", ".home", ".test", ".invalid", ".example", ".arpa")
+
+
+def logo_dir() -> Path:
+    return config_path().parent / "sender-logos"
+
+
+def _totp():
+    """取图标的代码在 wicket-totp 里，按真实路径加载复用"""
+    import importlib.machinery
+    import importlib.util
+    path = Path(__file__).resolve().parent / "wicket-totp"
+    loader = importlib.machinery.SourceFileLoader("wicket_totp_icons", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def _logo_file(domain: str) -> Path | None:
+    for f in logo_dir().glob(domain + ".*"):
+        if f.suffix[1:] in ("png", "jpg", "gif", "ico", "webp", "svg"):
+            return f
+    return None
+
+
+def _logo_misses() -> dict:
+    try:
+        data = json.loads((logo_dir() / "misses.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or data.get("v") != LOGO_MISSES_VERSION or not isinstance(data.get("misses"), dict):
+        return {}
+    return data["misses"]
+
+
+def _save_logo_misses(misses: dict) -> None:
+    logo_dir().mkdir(parents=True, exist_ok=True)
+    path = logo_dir() / "misses.json"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        json.dump({"v": LOGO_MISSES_VERSION, "misses": misses}, fh)
+
+
+def _data_uri(totp, path: Path) -> str | None:
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    kind = totp.sniff_image(data)
+    if not kind or len(data) > totp.ICON_MAX:
+        return None
+    import base64
+    return f"data:{totp.ICON_MIME[kind]};base64,{base64.b64encode(data).decode()}"
+
+
+def cmd_logos(args) -> Any:
+    domains = []
+    for d in (args.domain or "").split(","):
+        d = d.strip().lower().rstrip(".")
+        if d and d not in domains:
+            if not _HOST_RE.match(d) or d.endswith(_BLOCKED_SUFFIX):
+                raise ContactsError(f"不是一个能取图标的域名：{d}")
+            domains.append(d)
+    if len(domains) > LOGO_BATCH:
+        raise ContactsError(f"一次最多 {LOGO_BATCH} 个域名")
+    totp = _totp()
+    now = int(time.time())
+    misses = _logo_misses()
+    out: dict[str, str | None] = {}
+    todo = []
+    for d in domains:
+        f = _logo_file(d)
+        if f:
+            out[d] = _data_uri(totp, f)
+        elif args.cached or now - int(misses.get(d, 0)) < LOGO_MISS_TTL:
+            out[d] = None
+        else:
+            todo.append(d)
+
+    def fetch(domain: str):
+        # 官网首页拦脚本（如 npmjs.com 整站 403）时依次试名单里的 docs / help 等子站，仍只访问这家自己的域名
+        for sub in rules()["logo_sites"]:
+            try:
+                return domain, totp.fetch_site_icon(f"https://{sub + '.' if sub else ''}{domain}/")
+            except Exception:  # noqa: BLE001  这个站取不到就试下一个；都取不到就是没有，不算错
+                continue
+        return domain, None
+
+    if todo:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(4, len(todo))) as pool:
+            got = list(pool.map(fetch, todo))
+        logo_dir().mkdir(parents=True, exist_ok=True)
+        os.chmod(logo_dir(), 0o700)
+        for d, data in got:
+            kind = totp.sniff_image(data) if data else None
+            if not kind:
+                misses[d] = now
+                out[d] = None
+                continue
+            path = logo_dir() / f"{d}.{kind}"
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            misses.pop(d, None)
+            out[d] = _data_uri(totp, path)
+        _save_logo_misses(misses)
+    return {"logos": out}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="wicket contacts", description="本机通讯录：邮箱、手机号、微信号")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def add(name, help_):
+        sp = sub.add_parser(name, help=help_)
+        sp.add_argument("--json", action="store_true", help="JSON 输出（默认也是 JSON）")
+        return sp
+
+    sp = add("list", "列出联系人，可按名字、邮箱、手机号、微信号搜")
+    sp.add_argument("--query", default="")
+    sp.add_argument("--limit", type=int, default=MAX_CONTACTS)
+    add("lookup", "查这些地址在不在通讯录里").add_argument("--email", required=True, help="多个用逗号隔开")
+    add("add", "加联系人：stdin 给 {name, emails, phone, wechat, company, note}")
+    add("update", "改联系人：stdin 给要改的字段").add_argument("--id", required=True)
+    add("remove", "删联系人").add_argument("--id", required=True)
+    sp = add("discover", "从最近的来信和已发送里找常联系的人（只列出，不写入）")
+    sp.add_argument("--limit", type=int, default=200, help="每个文件夹看最近多少封，10–500")
+    sp.add_argument("--max", type=int, default=100, help="最多列多少个候选人")
+    add("import", "批量加：stdin 给 {contacts: [{name, emails, ...}]}，已存过的地址跳过")
+    sp = add("logos", "取发件方官网自己声明的图标（给头像用），本机缓存，取不到的 7 天内不再试")
+    sp.add_argument("--domain", required=True, help=f"主域名，多个用逗号隔开，一次最多 {LOGO_BATCH} 个")
+    sp.add_argument("--cached", action="store_true", help="只看本机缓存，不联网")
+    add("sender-rules", "看发件人名单（个人邮箱域名、平台发信前缀、群发子域、取图标的子站）：默认 + 本机追加的合并结果")
+    return p
+
+
+COMMANDS = {"list": cmd_list, "lookup": cmd_lookup, "add": cmd_add, "update": cmd_update, "remove": cmd_remove,
+            "discover": cmd_discover, "import": cmd_import, "logos": cmd_logos, "sender-rules": cmd_sender_rules}
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw = sys.argv[1:] if argv is None else argv
+    if raw and raw[0] == "contacts":
+        raw = raw[1:]
+    args = build_parser().parse_args(raw)
+    try:
+        result = COMMANDS[args.cmd](args)
+    except ContactsError as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

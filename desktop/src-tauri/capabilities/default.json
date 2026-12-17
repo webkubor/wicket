@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "主窗口：调用 run_wicket；在系统浏览器里打开 https 链接（「去获取」密码的帮助页）；检查和安装更新后重启；新邮件发系统通知",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://*"
+        }
+      ]
+    },
+    "updater:default",
+    "process:allow-restart",
+    "notification:default"
+  ]
+}

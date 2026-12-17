@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 单元测试
+        run: python3 -I -m unittest discover -s tests -v
+
+      - name: 脚本语法检查
+        run: |
+          set -e
+          bash -n install.sh
+          python3 -m py_compile scripts/wicket scripts/wicket-tui scripts/wicket-gate scripts/wicket-totp scripts/wicket-migrate scripts/wicket-digest scripts/wicket-alias scripts/wicket-contacts scripts/wicket-feedback
+          echo "✓ 语法通过"
+
+      - name: 文档完整性
+        run: |
+          set -e
+          for f in README.md README.en.md LICENSE CHANGELOG.md SKILL.md install.sh; do
+            test -s "$f" || { echo "::error::缺失或为空: $f"; exit 1; }
+          done
+          grep -q '^name: ' SKILL.md
+          grep -q '^description: ' SKILL.md
+          grep -qE '^version: [0-9]+\.[0-9]+\.[0-9]+$' SKILL.md
+          echo "✓ 文档齐全，SKILL.md frontmatter 合规"
+
+      - name: SKILL.md 与 CHANGELOG 版本一致
+        run: |
+          set -e
+          VER="$(grep -m1 '^version:' SKILL.md | awk '{print $2}')"
+          grep -q "## \[$VER\]" CHANGELOG.md || {
+            echo "::error::CHANGELOG.md 里没有 $VER 的条目"
+            exit 1
+          }
+          echo "✓ CHANGELOG 记录了 $VER"
+
+  desktop-web:
+    # 前端单元测试 + 类型检查与构建
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: 版本订阅与推送测试
+        run: node --test ../updates/worker.test.mjs
+      - name: 前端单元测试
+        run: pnpm test
+      - name: 类型检查与构建
+        run: pnpm build
+
+  desktop-rust:
+    # 桌面端 Rust 单测：子命令白名单（权限）、命令行定位等。
+    # 用 ubuntu：macOS runner 常排不上队（2026-12-09 排了 15 分钟被取消）；macOS 专属代码由本机构建验收。
+    runs-on: ubuntu-latest
+    # apt 镜像慢的时候光装依赖就要 30 分钟（2026-12-09 实测），给足时间；白名单漂移另有 check 里的 Python 契约测试秒级兜底
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装 Tauri 的 Linux 依赖
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+      - name: 构建前端（tauri 编译要读 dist）
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile && pnpm build
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - name: Rust 单元测试
+        working-directory: desktop/src-tauri
+        run: cargo test

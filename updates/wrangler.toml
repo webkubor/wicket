@@ -1,0 +1,19 @@
+name = "wicket-updates"
+main = "worker.mjs"
+compatibility_date = "2026-12-17"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "wicket-updates.webkubor.online", custom_domain = true }]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "wicket-updates"
+database_id = "7ac0b62e-b868-425a-9fc8-1f8fa2d2a788"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[observability]
+enabled = true
+[observability.traces]
+enabled = true

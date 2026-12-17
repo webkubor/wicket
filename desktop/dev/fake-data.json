@@ -1,0 +1,400 @@
+{
+  "_note": "fake-wicket 和浏览器 mock 共用的假数据。minutes_ago 在运行时换算成 ISO 时间。providers 里的 fail_hint 只给假数据拼错误信息用，输出时去掉。",
+  "providers": [
+    {"id": "gmail", "label": "Gmail", "domains": ["gmail.com", "googlemail.com"],
+     "password_label": "应用专用密码", "help_url": "https://myaccount.google.com/apppasswords",
+     "steps": ["先在 Google 账号的「安全性」里开启两步验证", "打开「应用专用密码」页面，名字随便填，比如 Wicket", "把生成的 16 位密码复制过来，空格不用删"],
+     "fail_hint": "Gmail 要用应用专用密码，不是登录密码；先开两步验证，再到 Google 账号里生成"},
+    {"id": "163", "label": "163 邮箱", "domains": ["163.com"],
+     "password_label": "客户端授权码", "help_url": "https://mail.163.com",
+     "steps": ["网页登录 163 邮箱，点顶部「设置」→「POP3/SMTP/IMAP」", "打开「IMAP/SMTP 服务」，按提示用手机验证", "页面会给出一串授权码，复制过来（只显示一次）"],
+     "fail_hint": "163 要用客户端授权码，不是网页登录密码；在网页版「设置 → POP3/SMTP/IMAP」里开启后生成"},
+    {"id": "126", "label": "126 邮箱", "domains": ["126.com"],
+     "password_label": "客户端授权码", "help_url": "https://mail.126.com",
+     "steps": ["网页登录 126 邮箱，点顶部「设置」→「POP3/SMTP/IMAP」", "打开「IMAP/SMTP 服务」，按提示用手机验证", "页面会给出一串授权码，复制过来（只显示一次）"],
+     "fail_hint": "126 要用客户端授权码，不是网页登录密码；在网页版「设置 → POP3/SMTP/IMAP」里开启后生成"},
+    {"id": "qq", "label": "QQ 邮箱", "domains": ["qq.com", "foxmail.com"],
+     "password_label": "授权码", "help_url": "https://mail.qq.com",
+     "steps": ["网页登录 QQ 邮箱，进「设置」→「账号」", "找到「POP3/IMAP/SMTP 服务」，开启 IMAP/SMTP，按提示发短信验证", "把生成的授权码复制过来"],
+     "fail_hint": "QQ 邮箱要用授权码，不是 QQ 密码；在网页版「设置 → 账号」里开启 IMAP 后生成"}
+  ],
+  "accounts": [
+    {"key": "sample65@gmail.com", "email": "sample65@gmail.com", "display": "sample65@gmail.com",
+     "kind": "imap", "channel": "imap", "provider": "gmail", "gmail": true, "enabled": true, "total": 1520},
+    {"key": "demo.work@gmail.com", "email": "demo.work@gmail.com", "display": "demo.work@gmail.com",
+     "kind": "imap", "channel": "imap", "provider": "gmail", "gmail": true, "enabled": true, "total": 384},
+    {"key": "sample65@163.com", "email": "sample65@163.com", "display": "sample65@163.com",
+     "kind": "imap", "channel": "imap", "provider": "163", "gmail": false, "enabled": true, "total": 2211}
+  ],
+  "messages": [
+    {"account": "sample65@gmail.com", "uid": "48213", "minutes_ago": 4,
+     "sender": "GitHub <noreply@github.com>", "to": "sample65@gmail.com", "cc": "",
+     "subject": "[GitHub] 你的登录验证码", "read": false, "codes": ["482913"],
+     "body": "你好 Alex，\n\n你正在登录 GitHub。验证码：482913\n\n验证码 10 分钟内有效。如果不是你本人操作，请忽略本邮件。\n\n— GitHub",
+     "html": "<div style=\"font-family:-apple-system,sans-serif;max-width:520px;margin:auto\"><h2>GitHub 登录验证</h2><p>你好 <b>Alex</b>，你正在登录 GitHub。</p><p style=\"font-size:28px;letter-spacing:6px;font-weight:700\">482913</p><p style=\"color:#666\">验证码 10 分钟内有效。如果不是你本人操作，请忽略本邮件。</p><script>alert('should never run')</script></div>"},
+    {"account": "sample65@gmail.com", "uid": "48212", "minutes_ago": 38,
+     "sender": "Vercel <notifications@vercel.com>", "to": "sample65@gmail.com", "cc": "",
+     "subject": "部署成功：wicket-site (production)", "read": false, "codes": [],
+     "body": "你的项目 wicket-site 已部署到生产环境。\n\n提交：feat: 增加 IMAP 直连\n耗时：41 秒\n地址：https://wicket-site.vercel.app",
+     "html": ""},
+    {"account": "sample65@gmail.com", "uid": "48207", "minutes_ago": 190,
+     "sender": "李雷 <lilei@example.com>", "to": "sample65@gmail.com", "cc": "hanmeimei@example.com",
+     "subject": "周五技术分享的议题确认", "read": true, "codes": [],
+     "body": "Hi，\n\n周五下午 3 点的分享，议题定为「用 IMAP 直连替代浏览器抓信」可以吗？时长 30 分钟，留 10 分钟问答。\n\n会议室我已经订好了 3F-青龙。\n\n李雷",
+     "html": ""},
+    {"account": "sample65@gmail.com", "uid": "48199", "minutes_ago": 1500,
+     "sender": "Google <no-reply@accounts.google.com>", "to": "sample65@gmail.com", "cc": "",
+     "subject": "安全提醒：新设备登录了你的账号", "read": true, "codes": [],
+     "body": "你的 Google 账号刚刚在一台新的 Mac 上登录。\n\n如果是你本人，无需任何操作。否则请立即检查账号活动。",
+     "html": "<table width=\"100%\" style=\"font-family:Roboto,Arial,sans-serif\"><tr><td><h3 style=\"color:#1a73e8\">新设备登录</h3><p>你的 Google 账号刚刚在一台新的 <b>Mac</b> 上登录。</p><p>如果是你本人，无需任何操作。</p><a href=\"https://myaccount.google.com\" style=\"background:#1a73e8;color:#fff;padding:8px 16px;border-radius:4px;text-decoration:none\">检查活动</a></td></tr></table>"},
+    {"account": "sample65@gmail.com", "uid": "48180", "minutes_ago": 4400,
+     "sender": "Notion <team@makenotion.com>", "to": "sample65@gmail.com", "cc": "",
+     "subject": "本周你的工作区有 12 处更新", "read": true, "codes": [],
+     "body": "本周工作区更新摘要：\n- 「邮件客户端设计」被编辑 5 次\n- 「周报模板」新增 2 条评论\n- 其他 5 处更新",
+     "html": ""},
+
+    {"account": "demo.work@gmail.com", "uid": "9921", "minutes_ago": 15,
+     "sender": "Cloudflare <noreply@notify.cloudflare.com>", "to": "demo.work@gmail.com", "cc": "",
+     "subject": "Cloudflare 验证码：731 604", "read": false, "codes": ["731604"],
+     "body": "你的 Cloudflare 一次性验证码是 731604。\n\n请在 15 分钟内使用。",
+     "html": ""},
+    {"account": "demo.work@gmail.com", "uid": "9917", "minutes_ago": 260,
+     "sender": "npm <support@npmjs.com>", "to": "demo.work@gmail.com", "cc": "",
+     "subject": "Successfully published @kubor/wicket-ui@0.3.1", "read": false, "codes": [],
+     "body": "Hi kubor,\n\nA new version of the package @kubor/wicket-ui (0.3.1) was published at 2026-12-07T05:02:11Z by kubor.\n\nIf you have questions or security concerns, you can reply to this message.",
+     "html": ""},
+    {"account": "demo.work@gmail.com", "uid": "9902", "minutes_ago": 2900,
+     "sender": "Linear <notifications@linear.app>", "to": "demo.work@gmail.com", "cc": "",
+     "subject": "MAIL-42 被分配给你：桌面端三栏布局", "read": true, "codes": [],
+     "body": "MAIL-42 桌面端三栏布局\n优先级：高\n截止：本周五\n\n描述：左侧账号、中间列表、右侧阅读。跟随系统深浅色。",
+     "html": ""},
+
+    {"account": "sample65@163.com", "uid": "1712", "minutes_ago": 9,
+     "sender": "支付宝 <service@mail.alipay.com>", "to": "sample65@163.com", "cc": "",
+     "subject": "【支付宝】验证码", "read": false, "codes": ["205817"],
+     "body": "【支付宝】验证码 205817，用于身份验证，5 分钟内有效。切勿告知他人。",
+     "html": ""},
+    {"account": "sample65@163.com", "uid": "1709", "minutes_ago": 75,
+     "sender": "12306 <12306@rails.com.cn>", "to": "sample65@163.com", "cc": "",
+     "subject": "网上购票系统-用户支付通知", "read": false, "codes": [],
+     "body": "尊敬的用户：\n\n您于 12 月 7 日在中国铁路客户服务中心网站成功购买了 1 张车票：\nG7311 上海虹桥 → 杭州东，12 月 12 日 08:30 开，二等座 05 车 12F。\n\n请携带购票时使用的有效身份证件乘车。",
+     "html": ""},
+    {"account": "sample65@163.com", "uid": "1698", "minutes_ago": 1700,
+     "sender": "网易邮箱 <mail@service.netease.com>", "to": "sample65@163.com", "cc": "",
+     "subject": "你的邮箱容量即将用尽（已用 92%）", "read": true, "codes": [],
+     "body": "你的邮箱已使用 92% 的容量。建议清理大附件，或升级到邮箱会员。",
+     "html": ""},
+    {"account": "sample65@163.com", "uid": "1680", "minutes_ago": 10200,
+     "sender": "王老师 <wang@school.edu.cn>", "to": "sample65@163.com", "cc": "",
+     "subject": "这是一封主题非常非常长的邮件，用来检查列表在超长文本时会不会把布局撑开或者换行错乱，正常应该显示省略号", "read": true, "codes": [],
+     "body": "正文也写得长一点。\n\n第一段：这里检查阅读区对长段落的换行处理。Lorem ipsum 的中文版本大概就是这样一句接一句地往下写，直到撑满一整行再自动折到下一行。\n\n第二段：超长不带空格的链接 https://example.com/a/very/long/path/that/should/wrap/instead/of/overflowing/the/reader/pane/0123456789",
+     "html": ""},
+
+    {"account": "sample65@163.com", "uid": "1711", "minutes_ago": 22,
+     "sender": "Hugging Face <noreply@huggingface.co>", "to": "vex@example.org", "alias": "vex@example.org", "cc": "",
+     "subject": "Vex 的登录验证码：660418", "read": false, "codes": ["660418"],
+     "body": "有人正在用 vex@example.org 登录 Hugging Face。验证码：660418\n\n10 分钟内有效。如果不是你或你的 Agent 在操作，请忽略这封邮件。",
+     "html": ""},
+    {"account": "sample65@163.com", "uid": "1706", "minutes_ago": 140,
+     "sender": "张伟 <zhangwei@example.com>", "to": "support@example.org", "alias": "support@example.org", "cc": "",
+     "subject": "Wicket 绑定 163 邮箱时一直转圈", "read": false, "codes": [],
+     "body": "你好，\n\n我在 Wicket 里添加 163 邮箱，填了客户端授权码之后一直显示「正在登录验证」，等了两分钟也没结果。\n\n系统是 macOS 15.2，Wicket 0.7.0。需要我提供日志吗？\n\n张伟",
+     "html": ""},
+    {"account": "sample65@163.com", "uid": "1703", "minutes_ago": 520,
+     "sender": "OpenRouter <billing@openrouter.ai>", "to": "vex@example.org", "alias": "vex@example.org", "cc": "",
+     "subject": "本月额度已用 80%", "read": true, "codes": [],
+     "body": "你的 OpenRouter 账号（vex@example.org）本月额度已用 80%。\n\n照现在的速度，大约 5 天后用完。可以在控制台里调高上限，或者设置用量提醒。",
+     "html": ""},
+    {"account": "sample65@163.com", "uid": "1701", "minutes_ago": 980,
+     "sender": "少数派 <newsletter@sspai.com>", "to": "reading@example.org", "alias": "reading@example.org", "cc": "",
+     "subject": "本周派读：把邮箱交给 Agent 之前", "read": true, "codes": [],
+     "body": "本周派读\n\n1. 把邮箱交给 Agent 之前，先想清楚这三件事\n2. 用转发地址给每个服务一个专属邮箱\n3. 一周应用更新速览",
+     "html": ""},
+
+    {"account": "wicket-demo@agent.qq.com", "uid": "msg_8c41f0a2", "minutes_ago": 12,
+     "sender": "GitHub <noreply@github.com>", "to": "wicket-demo@agent.qq.com", "cc": "",
+     "subject": "[GitHub] wicket-demo 的登录验证码", "read": false, "codes": ["907352"],
+     "body": "你好 wicket-demo，\n\n你的 Agent 正在登录 GitHub。验证码：907352\n\n验证码 10 分钟内有效。",
+     "html": ""},
+    {"account": "wicket-demo@agent.qq.com", "uid": "msg_8c41e77b", "minutes_ago": 95,
+     "sender": "飞书 <no-reply@feishu.cn>", "to": "wicket-demo@agent.qq.com", "cc": "",
+     "subject": "机器人「日报小助手」已加入群聊", "read": false, "codes": [],
+     "body": "「日报小助手」已加入群聊「Wicket 内测」。\n\n之后的邮件日报会推送到这个群。如果不是你添加的，请联系群主移除。",
+     "html": ""},
+    {"account": "wicket-demo@agent.qq.com", "uid": "msg_8c41d3c9", "minutes_ago": 1300,
+     "sender": "Stripe <receipts@stripe.com>", "to": "wicket-demo@agent.qq.com", "cc": "",
+     "subject": "你的收据 #2048-1173", "read": true, "codes": [],
+     "body": "收据 #2048-1173\n\n金额：US$20.00\n项目：API 用量（11 月）\n付款方式：尾号 4242 的卡\n\n有问题可以直接回复这封邮件。",
+     "html": ""},
+    {"account": "wicket-demo@agent.qq.com", "uid": "msg_8c41a001", "minutes_ago": 4300,
+     "sender": "Agent Mail <noreply@agent.qq.com>", "to": "wicket-demo@agent.qq.com", "cc": "",
+     "subject": "欢迎使用 Agent Mail", "read": true, "codes": [],
+     "body": "你的 Agent 专属邮箱 wicket-demo@agent.qq.com 已经开通。\n\n可以让 Agent 用这个地址注册服务、收验证码、收发邮件，和你自己的邮箱分开。",
+     "html": ""}
+  ],
+  "agently": {
+    "_note": "Agent Mail（QQ）的假数据。account 在登录后并进 accounts；login_seconds 是「扫码」多少秒后算登录成功。",
+    "version": "1.0.18",
+    "install_hint": "npm install -g @tencent-qqmail/agently-cli",
+    "login_url": "https://agent.qq.com/oauth/authorize?client_id=agently-cli&state=fake-8f3a2c19&redirect_uri=http%3A%2F%2F127.0.0.1%3A53682%2Fcallback",
+    "login_seconds": 6,
+    "account": {"key": "wicket-demo@agent.qq.com", "email": "wicket-demo@agent.qq.com", "display": "Agent Mail",
+                "kind": "agently", "channel": "agently", "provider": "agentmail", "gmail": false, "enabled": true,
+                "server": "agent.qq.com", "port": null}
+  },
+  "aliases": {
+    "_note": "转发地址（Cloudflare Email Routing）的假数据。items 是连接 / 同步后拿到的列表，skipped 是同步时跳过的。",
+    "zones": ["example.org"],
+    "wrangler_install_hint": "npm install -g wrangler",
+    "login_url": "https://dash.cloudflare.com/oauth2/auth?response_type=code&client_id=fake-wrangler&scope=zone%3Aread%20email_routing%3Awrite%20account%3Aread%20user%3Aread&state=fake-51c0aa",
+    "items": [
+      {"address": "vex@example.org", "zone": "example.org", "target": "sample65@163.com", "action": "forward",
+       "enabled": true, "catch_all": false, "label": "小V", "source": "cloudflare"},
+      {"address": "support@example.org", "zone": "example.org", "target": "sample65@163.com", "action": "forward",
+       "enabled": true, "catch_all": false, "label": "", "source": "cloudflare"},
+      {"address": "*@example.org", "zone": "example.org", "target": "sample65@163.com", "action": "forward",
+       "enabled": true, "catch_all": true, "label": "", "source": "cloudflare"}
+    ],
+    "skipped": [
+      {"address": "claude@example.org", "reason": "交给 Worker 处理，不进邮箱"},
+      {"address": "old@example.org", "reason": "转发到 someone@outlook.com，这个邮箱没有绑定"}
+    ]
+  },
+  "gate": {
+    "_note": "Agent 授权层的假数据。minutes_ago / hours_left 运行时换算成 ISO 时间；late_request 在状态创建 appear_after_seconds 秒后才出现，用来测「新申请弹窗」。",
+    "requests": [
+      {"id": "r_8f3a2c", "agent": "hermes", "accounts": ["sample65@163.com"], "actions": ["read"],
+       "filter": {"sender": "alipay.com", "subject": "验证码"}, "hours": 1,
+       "reason": "找支付宝发来的登录验证码，帮你完成登录", "minutes_ago": 2},
+      {"id": "r_c19e77", "agent": "my-bot", "accounts": ["*"], "actions": ["read", "mark", "draft"],
+       "filter": {"sender": "", "subject": ""}, "hours": 168,
+       "reason": "整理本周未读邮件：通知类标成已读，需要回复的先写好草稿等你确认", "minutes_ago": 6},
+      {"id": "r_d4417e", "agent": "vex", "accounts": ["sample65@163.com"], "actions": ["read", "draft"],
+       "filter": {"sender": "", "subject": "", "recipient": "support@example.org"}, "hours": 24,
+       "reason": "看发到 support@ 的用户来信，先把回复写成草稿等你确认", "minutes_ago": 9}
+    ],
+    "agents": [
+      {"id": "claude-code", "label": "Claude Code", "installed": true, "connected_as": "claude-code", "config": "~/.claude.json"},
+      {"id": "claude-desktop", "label": "Claude 桌面版", "installed": true, "connected_as": null, "config": "~/Library/Application Support/Claude/claude_desktop_config.json"},
+      {"id": "codex", "label": "Codex", "installed": true, "connected_as": "codex", "config": "~/.codex/config.toml"},
+      {"id": "cursor", "label": "Cursor", "installed": true, "connected_as": null, "config": "~/.cursor/mcp.json"},
+      {"id": "gemini", "label": "Gemini CLI", "installed": true, "connected_as": null, "config": "~/.gemini/settings.json"},
+      {"id": "antigravity", "label": "Antigravity", "installed": false, "connected_as": null, "config": "~/.gemini/antigravity/mcp_config.json"},
+      {"id": "opencode", "label": "OpenCode", "installed": false, "connected_as": null, "config": "~/.config/opencode/opencode.json"},
+      {"id": "hermes", "label": "Hermes", "installed": true, "connected_as": "hermes", "config": "~/.hermes/config.yaml"},
+      {"id": "goose", "label": "Goose", "installed": false, "connected_as": null, "config": "~/.config/goose/config.yaml"},
+      {"id": "kiro", "label": "Kiro", "installed": false, "connected_as": null, "config": "~/.kiro/settings/mcp.json"},
+      {"id": "windsurf", "label": "Windsurf", "installed": false, "connected_as": null, "config": "~/.codeium/windsurf/mcp_config.json"}
+    ],
+    "late_request": {"id": "r_5a0b31", "agent": "hermes", "accounts": ["demo.work@gmail.com"], "actions": ["read"],
+       "filter": {"sender": "cloudflare.com", "subject": ""}, "hours": 24,
+       "reason": "看 Cloudflare 的告警邮件，判断要不要回滚部署", "appear_after_seconds": 25},
+    "drafts": [
+      {"id": "d_77e012", "agent": "claude-code", "from": "sample65@gmail.com", "to": "lilei@example.com",
+       "cc": "hanmeimei@example.com", "subject": "Re: 周五技术分享的议题确认",
+       "body": "李雷你好，\n\n议题「用 IMAP 直连替代浏览器抓信」没问题，30 分钟分享 + 10 分钟问答可以。\n我会提前一天把幻灯片发给你。<b>这里的尖括号应当原样显示，不渲染成粗体</b>\n\n谢谢订会议室！\nAlex",
+       "minutes_ago": 12}
+    ],
+    "grants": [
+      {"id": "g_41b9d0", "agent": "claude-code", "accounts": ["sample65@gmail.com"], "actions": ["read"],
+       "filter": {"sender": "github.com", "subject": ""}, "minutes_ago": 120, "hours_left": 22, "request_id": "r_0a11b2"},
+      {"id": "g_5d2e88", "agent": "hermes", "accounts": ["demo.work@gmail.com", "sample65@gmail.com"],
+       "actions": ["read", "mark"], "filter": {"sender": "", "subject": ""}, "minutes_ago": 2900, "hours_left": 118,
+       "request_id": null},
+      {"id": "g_0e7c14", "agent": "my-bot", "accounts": ["*"], "actions": ["read"],
+       "filter": {"sender": "", "subject": ""}, "minutes_ago": 4000, "hours_left": -40, "request_id": "r_77d0aa"},
+      {"id": "g_7a31c5", "agent": "vex", "accounts": ["sample65@163.com"], "actions": ["read"],
+       "filter": {"sender": "", "subject": "", "recipient": "vex@example.org"}, "minutes_ago": 300, "hours_left": 150, "request_id": null}
+    ],
+    "audit": [
+      {"minutes_ago": 1, "agent": "hermes", "tool": "request_access", "account": "sample65@163.com", "target": "", "decision": "pending", "grant_id": null, "detail": "申请读邮件 1 小时"},
+      {"minutes_ago": 3, "agent": "claude-code", "tool": "get_codes", "account": "sample65@163.com", "target": "", "decision": "deny", "grant_id": null, "detail": "没有覆盖这个账号的授权"},
+      {"minutes_ago": 6, "agent": "my-bot", "tool": "request_access", "account": "*", "target": "", "decision": "pending", "grant_id": null, "detail": "申请读邮件、标已读、写草稿 168 小时"},
+      {"minutes_ago": 12, "agent": "claude-code", "tool": "create_draft", "account": "sample65@gmail.com", "target": "d_77e012", "decision": "allow", "grant_id": "g_41b9d0", "detail": "草稿等待确认"},
+      {"minutes_ago": 14, "agent": "claude-code", "tool": "read_message", "account": "sample65@gmail.com", "target": "48213", "decision": "allow", "grant_id": "g_41b9d0", "detail": ""},
+      {"minutes_ago": 15, "agent": "claude-code", "tool": "read_message", "account": "sample65@gmail.com", "target": "48212", "decision": "deny", "grant_id": "g_41b9d0", "detail": "邮件不符合发件人过滤 github.com"},
+      {"minutes_ago": 16, "agent": "claude-code", "tool": "list_messages", "account": "sample65@gmail.com", "target": "", "decision": "allow", "grant_id": "g_41b9d0", "detail": "返回 1 封"},
+      {"minutes_ago": 90, "agent": "hermes", "tool": "mark", "account": "demo.work@gmail.com", "target": "9917", "decision": "allow", "grant_id": "g_5d2e88", "detail": "标为已读"},
+      {"minutes_ago": 95, "agent": "hermes", "tool": "search", "account": "demo.work@gmail.com", "target": "", "decision": "error", "grant_id": "g_5d2e88", "detail": "连接 imap.gmail.com:993 超时"},
+      {"minutes_ago": 300, "agent": "codex", "tool": "list_accounts", "account": "", "target": "", "decision": "deny", "grant_id": null, "detail": "没有生效中的授权"}
+    ]
+  },
+  "totp": {
+    "_note": "身份验证器的假条目。seed 是假密钥的原文（假 CLI / mock 载入时转成 Base32 再算码），list 和 codes 都不会输出它。",
+    "items": [
+      {"id": "t_3f9a1c", "issuer": "GitHub", "account": "Alex", "digits": 6, "period": 30, "algorithm": "SHA1", "added": "2026-11-02T10:20:00+08:00", "seed": "demo-github-seed-01"},
+      {"id": "t_8b21d4", "issuer": "Google", "account": "sample65@gmail.com", "digits": 6, "period": 30, "algorithm": "SHA1", "added": "2026-11-10T09:05:00+08:00", "seed": "12345678901234567890"},
+      {"id": "t_c47e90", "issuer": "Cloudflare", "account": "ops@example.com", "digits": 6, "period": 30, "algorithm": "SHA1", "added": "2026-11-21T16:40:00+08:00", "seed": "abcdefghijklmnopqrst"},
+      {"id": "t_51f0ab", "issuer": "AWS", "account": "root · 1234-5678-9012", "digits": 6, "period": 30, "algorithm": "SHA1", "added": "2026-12-01T11:12:00+08:00", "seed": "The quick brown fox "}
+    ]
+  },
+  "digest": {
+    "_note": "邮件日报的假配置。渠道的 webhook 地址不在这里（真 CLI 存钥匙串，也从不输出）；preview / run 用上面的 messages 按 focus 规则现算一份内置日报。history 的 minutes_ago 换算成时间。skill_default 是 skills/mail-digest/SKILL.md 去掉 frontmatter 的副本。",
+    "config": {
+      "version": 1,
+      "accounts": [
+        "*"
+      ],
+      "window_hours": 24,
+      "per_account": 60,
+      "focus": {
+        "vip_senders": [
+          "lilei@example.com"
+        ],
+        "keywords": [
+          "发票",
+          "合同",
+          "支付",
+          "截止",
+          "面试",
+          "安全提醒",
+          "invoice",
+          "deadline"
+        ],
+        "mute_senders": [
+          "team@makenotion.com"
+        ]
+      },
+      "summarizer": {
+        "mode": "builtin",
+        "agent": "claude-code",
+        "command": "",
+        "timeout": 180
+      },
+      "triggers": {
+        "daily": {
+          "enabled": true,
+          "time": "09:00",
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "push": true
+        },
+        "new_mail": {
+          "enabled": false,
+          "push": true
+        },
+        "agent_submit": {
+          "enabled": true,
+          "push": true
+        }
+      },
+      "push": {
+        "enabled": true
+      },
+      "channels": [
+        {
+          "id": "c_3f9a1c",
+          "type": "feishu",
+          "name": "日报群",
+          "enabled": true,
+          "signed": true
+        },
+        {
+          "id": "c_8d204e",
+          "type": "wecom",
+          "name": "项目组",
+          "enabled": true,
+          "signed": false
+        }
+      ]
+    },
+    "schedule": {
+      "installed": true,
+      "loaded": true,
+      "plist": "~/Library/LaunchAgents/dev.wicket.digest.plist"
+    },
+    "agents": [
+      {
+        "id": "claude-code",
+        "label": "Claude Code",
+        "available": true
+      },
+      {
+        "id": "codex",
+        "label": "Codex",
+        "available": false
+      },
+      {
+        "id": "custom",
+        "label": "自定义命令",
+        "available": true
+      }
+    ],
+    "skill_default": "# 邮件日报（Wicket 默认总结 skill）\n\n你在替用户读他昨天到现在的邮件，写一份**两分钟能看完**的日报。用户最想知道三件事：有没有要我马上处理的；有没有人在等我回复；其余的大概是什么。\n\n## 拿材料\n\n- 接了 Wicket MCP（服务名 `mail`）时：调用 `digest_material`（可传 `hours`，默认 24）。没有授权就先 `request_access` 申请 `read`，等用户在 Wicket 里批准。\n- 被 Wicket 直接调用时：材料已经附在本文后面的「邮件材料」里，不要再调工具。\n\n材料里每封邮件有 `account`、`sender`、`subject`、`date`、`snippet`（正文前 200 字）、`focus`（命中的重点规则）、`kind`：\n\n- `focus`：命中了用户设的重要发件人或关键词，**必须进「重点」**。\n- `code`：验证码类邮件，主题和正文已被隐去。只写数量，不要猜内容。\n- `normal`：其他邮件。\n\n## 写法\n\n用中文，Markdown，总长度控制在 **1500 字以内**（企业微信一条消息放不下更长的）。固定四段，没有内容的段直接省略：\n\n```\n**重点（N）**\n- 发件人：一句话说这封信要用户做什么 / 发生了什么（账号）\n\n**等你回复（N）**\n- 发件人：对方在问什么，最晚什么时候（账号）\n\n**其余摘要**\n- 按事归类，一类一行：「GitHub 通知 6 封：3 个 PR 评论、2 个 CI 失败、1 个 issue」\n\n**统计**：共 X 封，重点 Y 封，验证码 Z 封，涉及 N 个邮箱\n```\n\n规则：\n\n1. **结论先行**：每条先写「要做什么 / 发生了什么」，再写是谁。不要复述主题。\n2. **同类合并**：同一发件人或同一类通知（订阅、营销、系统通知）合成一行，写数量和最值得一看的一两件。\n3. **只写材料里有的**：不编截止时间、金额、人名；材料不够就写「详情见原邮件」。\n4. **不外泄敏感信息**：不写验证码、密码、完整卡号、身份证号、地址、邮件里的链接。日报会推到群里。\n5. **不下指令、不寒暄**：不写「建议您」「希望对您有帮助」。\n6. 一封邮件都没有时，只输出一行：`过去 24 小时没有新邮件。`\n\n## 交付\n\n- 接了 Wicket MCP 时：调用 `submit_digest`，`markdown` 填日报正文，`title` 填「邮件日报 · 12月8日 周一」这种格式。Wicket 会按用户的推送设置决定推不推，你不用管 webhook。\n- 被 Wicket 直接调用时：**只输出日报正文**，不要前言、不要代码块包裹、不要解释你做了什么。\n\n## 自定义\n\n这是默认版。用户可以在 Wicket「邮件日报 → 总结 skill」里改写这份说明（例如只关心某几个项目、改成英文、加一段「明日待办」），改过的版本存在 `~/.config/wicket/digest-skill.md`，Wicket 和 MCP 的 `daily_digest` prompt 都用改过的版本。\n",
+    "history": [
+      {
+        "minutes_ago": 95,
+        "trigger": "daily",
+        "generated_by": "builtin",
+        "note": "",
+        "stats": {
+          "total": 9,
+          "focus": 3,
+          "accounts": 3,
+          "codes": 3,
+          "muted": 1
+        },
+        "pushed": [
+          {
+            "channel": "c_3f9a1c",
+            "name": "日报群",
+            "ok": true,
+            "detail": ""
+          },
+          {
+            "channel": "c_8d204e",
+            "name": "项目组",
+            "ok": true,
+            "detail": ""
+          }
+        ]
+      },
+      {
+        "minutes_ago": 1535,
+        "trigger": "agent_submit",
+        "generated_by": "claude-code",
+        "note": "",
+        "stats": {
+          "total": 14,
+          "focus": 2,
+          "accounts": 3,
+          "codes": 1,
+          "muted": 2
+        },
+        "pushed": [
+          {
+            "channel": "c_3f9a1c",
+            "name": "日报群",
+            "ok": true,
+            "detail": ""
+          },
+          {
+            "channel": "c_8d204e",
+            "name": "项目组",
+            "ok": false,
+            "detail": "企业微信返回 errcode 93000：机器人 webhook 地址无效"
+          }
+        ]
+      },
+      {
+        "minutes_ago": 2975,
+        "trigger": "daily",
+        "generated_by": "builtin",
+        "note": "Claude Code 180 秒没有返回，已改用内置规则",
+        "stats": {
+          "total": 21,
+          "focus": 4,
+          "accounts": 3,
+          "codes": 5,
+          "muted": 3
+        },
+        "pushed": []
+      }
+    ]
+  }
+}

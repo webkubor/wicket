@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 150" role="img" aria-labelledby="t">
+  <!-- PLACEHOLDER 占位稿：吉祥物按 logo 形态 C「圆顶小门」画的黑白版，从小门里探头；下边缘被门框挡住。定稿后直接替换本文件（200×150，透明底）。 -->
+  <title id="t">Wicket 吉祥物探头（占位稿 placeholder）</title>
+  <g transform="translate(-2 18) scale(.8)">
+    <path d="M40 260 V150 C40 96 62 44 128 44 C194 44 216 96 216 150 V260" fill="#ffffff" stroke="#111111" stroke-width="10" stroke-linejoin="round"/>
+  </g>
+  <ellipse cx="84" cy="98" rx="8.5" ry="10.5" fill="#111111"/>
+  <ellipse cx="118" cy="98" rx="8.5" ry="10.5" fill="#111111"/>
+  <circle cx="87" cy="94" r="3" fill="#ffffff"/>
+  <circle cx="121" cy="94" r="3" fill="#ffffff"/>
+  <ellipse cx="68" cy="118" rx="10" ry="6" fill="#e8859b" opacity=".6"/>
+  <ellipse cx="134" cy="118" rx="10" ry="6" fill="#e8859b" opacity=".6"/>
+  <path d="M92 116q9 8 18 0" fill="none" stroke="#111111" stroke-width="4.5" stroke-linecap="round"/>
+  <circle cx="34" cy="140" r="12" fill="#ffffff" stroke="#111111" stroke-width="5"/>
+  <circle cx="168" cy="140" r="12" fill="#ffffff" stroke="#111111" stroke-width="5"/>
+</svg>

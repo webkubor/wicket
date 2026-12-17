@@ -1,0 +1,456 @@
+/* 间距、圆角、动效和语义色在这里定义成变量，组件里只引用变量。
+   跟色板有关的颜色（底色平面、文字、强调色、选中、细线）由 src/theme.ts 按 Bloom 色板写进 <style id="palette">，
+   这里只放和色板无关的部分。间距走 4/8 栅格；文字 × 底色对比度由 scripts/check_contrast.mjs 核对。 */
+:root {
+  color-scheme: light dark;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Helvetica Neue", sans-serif;
+  --mono: "SF Mono", ui-monospace, Menlo, monospace;
+
+  /* 语义色：不随色板变 */
+  --bg-warn: #fff5dc;
+  --bg-error: #fdecec;
+  --warn: #7a4f00;
+  --error: #c4291c;
+  --success: #1c7d35;
+  --totp-warn: #b04a00; /* 动态码快过期时的码和倒计时环 */
+  --border-strong: rgba(0, 0, 0, 0.16);
+  --kbd-bg: rgba(0, 0, 0, 0.06);
+
+  --tag-0: #1a73e8;
+  --tag-1: #8e44ad;
+  --tag-2: #d35400;
+  --tag-3: #16a085;
+  --tag-4: #c0392b;
+  --avatar-a: #8d8d96;
+  --avatar-b: #6a6a73;
+
+  --shadow-s: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow: 0 18px 50px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+  --backdrop: rgba(0, 0, 0, 0.22);
+  --mail-canvas: #ffffff; /* HTML 邮件按浅色设计，深色模式下也保留白底 */
+
+  --r-s: 6px;
+  --radius: 8px;
+  --r-l: 12px;
+  --sidebar-w: 228px;
+  --list-w: 352px;
+  --toolbar-h: 52px;
+
+  /* 动效：普通反馈 120–140ms。--ease-spring 是 src/spring.ts 的 linearEasing() 采样出来的阻尼弹簧
+     （stiffness 380 / damping 26，过冲约 5%，约 370ms 落定），只用在位移和缩放上，不用在透明度上（过冲会闪）。 */
+  --dur-fast: 120ms;
+  --dur: 140ms;
+  --dur-spring: 580ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-spring: linear(0, 0.059 2.9%, 0.179 5.7%, 0.367 8.6%, 0.482 11.4%, 0.626 14.3%, 0.75 17.1%, 0.85 20%, 0.927 22.9%, 0.982 25.7%, 1.018 28.6%, 1.04 31.4%, 1.05 34.3%, 1.052 37.1%, 1.048 40%, 1 62.9%, 1);
+
+  /* 液态玻璃：浮层（弹窗、菜单、下拉、命令面板、提示条）是真毛玻璃（backdrop-filter）；
+     卡片和按钮只做半透明 + 高光边 + 分层阴影，不开 backdrop-filter——一屏几十张卡片各自实时模糊太贵。
+     填充不透明度定得偏高：文字对比度按不透明底核过，玻璃只透一点底下的极光。下面是浅色，深色在后面两段。 */
+  --glass-fill: color-mix(in oklab, var(--bg-elevated) 86%, transparent);
+  --glass-card-fill: color-mix(in oklab, var(--bg-card) 80%, transparent);
+  --btn-fill: color-mix(in oklab, var(--bg-elevated) 80%, transparent);
+  --glass-blur: blur(28px) saturate(180%);
+  /* 高光边：上沿亮、侧边淡、下沿一点反光，像光从头顶打下来 */
+  --glass-rim: linear-gradient(180deg, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.35) 22%, rgb(255 255 255 / 0.06) 55%, rgb(255 255 255 / 0.3));
+  --glass-highlight: inset 0 1px 0 rgb(255 255 255 / 0.7);
+  --glass-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.08), 0 2px 6px rgb(0 0 0 / 0.05), 0 22px 56px -10px rgb(0 0 0 / 0.24);
+  --glass-card-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.07), 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 20px -10px rgb(0 0 0 / 0.14);
+  --glass-card-shadow-hover: 0 0 0 0.5px rgb(0 0 0 / 0.08), 0 2px 4px rgb(0 0 0 / 0.05), 0 16px 34px -12px rgb(0 0 0 / 0.22);
+  --glass-sheen: rgb(255 255 255 / 0.6);
+  --btn-shadow: inset 0 1px 0 rgb(255 255 255 / 0.75), 0 0 0 0.5px rgb(0 0 0 / 0.11), 0 1px 2px rgb(0 0 0 / 0.07);
+  /* 主按钮的釉面：浅色下白字，高光只留在字顶以上，下沿压一点暗（只会让白字更清楚） */
+  --btn-gloss: linear-gradient(180deg, rgb(255 255 255 / 0.2), rgb(255 255 255 / 0) 30%, rgb(0 0 0 / 0) 62%, rgb(0 0 0 / 0.08));
+  --sheet-backdrop: rgb(0 0 0 / 0.16);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-scheme="light"]) {
+    --bg-warn: #3a2f12;
+    --bg-error: #3d1d1b;
+    --warn: #f0c46a;
+    --error: #ff8a80;
+    --success: #6ad888;
+    --totp-warn: #f5a061;
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --kbd-bg: rgba(255, 255, 255, 0.1);
+    --tag-0: #6aa6ff;
+    --tag-1: #c48ae0;
+    --tag-2: #f39c5a;
+    --tag-3: #4fd1b0;
+    --tag-4: #ff8a7a;
+    --avatar-a: #6e6e77;
+    --avatar-b: #55555d;
+    --shadow-s: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow: 0 18px 50px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+    --backdrop: rgba(0, 0, 0, 0.45);
+    --glass-fill: color-mix(in oklab, var(--bg-elevated) 80%, transparent);
+    --glass-card-fill: color-mix(in oklab, var(--bg-card) 74%, transparent);
+    --btn-fill: color-mix(in oklab, var(--bg-elevated) 72%, transparent);
+    --glass-rim: linear-gradient(180deg, rgb(255 255 255 / 0.3), rgb(255 255 255 / 0.1) 22%, rgb(255 255 255 / 0.03) 55%, rgb(255 255 255 / 0.1));
+    --glass-highlight: inset 0 1px 0 rgb(255 255 255 / 0.1);
+    --glass-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.5), 0 2px 8px rgb(0 0 0 / 0.25), 0 26px 64px -10px rgb(0 0 0 / 0.6);
+    --glass-card-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.38), 0 1px 2px rgb(0 0 0 / 0.2), 0 10px 24px -12px rgb(0 0 0 / 0.5);
+    --glass-card-shadow-hover: 0 0 0 0.5px rgb(0 0 0 / 0.4), 0 2px 6px rgb(0 0 0 / 0.25), 0 20px 40px -14px rgb(0 0 0 / 0.6);
+    --glass-sheen: rgb(255 255 255 / 0.075);
+    --btn-shadow: inset 0 1px 0 rgb(255 255 255 / 0.09), inset 0 0 0 0.5px rgb(255 255 255 / 0.07), 0 0 0 0.5px rgb(0 0 0 / 0.45), 0 1px 2px rgb(0 0 0 / 0.3);
+    /* 深色下按钮字是深色：只提亮不压暗 */
+    --btn-gloss: linear-gradient(180deg, rgb(255 255 255 / 0.24), rgb(255 255 255 / 0.05) 55%, rgb(255 255 255 / 0));
+    --sheet-backdrop: rgb(0 0 0 / 0.38);
+  }
+}
+:root[data-scheme="dark"] {
+  color-scheme: dark;
+  --bg-warn: #3a2f12;
+  --bg-error: #3d1d1b;
+  --warn: #f0c46a;
+  --error: #ff8a80;
+  --success: #6ad888;
+  --totp-warn: #f5a061;
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --kbd-bg: rgba(255, 255, 255, 0.1);
+  --tag-0: #6aa6ff;
+  --tag-1: #c48ae0;
+  --tag-2: #f39c5a;
+  --tag-3: #4fd1b0;
+  --tag-4: #ff8a7a;
+  --avatar-a: #6e6e77;
+  --avatar-b: #55555d;
+  --shadow-s: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow: 0 18px 50px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  --backdrop: rgba(0, 0, 0, 0.45);
+  --glass-fill: color-mix(in oklab, var(--bg-elevated) 80%, transparent);
+  --glass-card-fill: color-mix(in oklab, var(--bg-card) 74%, transparent);
+  --btn-fill: color-mix(in oklab, var(--bg-elevated) 72%, transparent);
+  --glass-rim: linear-gradient(180deg, rgb(255 255 255 / 0.3), rgb(255 255 255 / 0.1) 22%, rgb(255 255 255 / 0.03) 55%, rgb(255 255 255 / 0.1));
+  --glass-highlight: inset 0 1px 0 rgb(255 255 255 / 0.1);
+  --glass-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.5), 0 2px 8px rgb(0 0 0 / 0.25), 0 26px 64px -10px rgb(0 0 0 / 0.6);
+  --glass-card-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.38), 0 1px 2px rgb(0 0 0 / 0.2), 0 10px 24px -12px rgb(0 0 0 / 0.5);
+  --glass-card-shadow-hover: 0 0 0 0.5px rgb(0 0 0 / 0.4), 0 2px 6px rgb(0 0 0 / 0.25), 0 20px 40px -14px rgb(0 0 0 / 0.6);
+  --glass-sheen: rgb(255 255 255 / 0.075);
+  --btn-shadow: inset 0 1px 0 rgb(255 255 255 / 0.09), inset 0 0 0 0.5px rgb(255 255 255 / 0.07), 0 0 0 0.5px rgb(0 0 0 / 0.45), 0 1px 2px rgb(0 0 0 / 0.3);
+  /* 深色下按钮字是深色：只提亮不压暗 */
+  --btn-gloss: linear-gradient(180deg, rgb(255 255 255 / 0.24), rgb(255 255 255 / 0.05) 55%, rgb(255 255 255 / 0));
+  --sheet-backdrop: rgb(0 0 0 / 0.38);
+}
+:root[data-scheme="light"] { color-scheme: light; }
+
+* { box-sizing: border-box; }
+/* 桌面端窗口是透明的，侧栏底下是系统的 sidebar 材质（NSVisualEffectView）。
+   内容区（列表、阅读区、工具栏）各自铺实色，只有侧栏透出桌面。 */
+html.native-glass body { background: transparent; }
+/* 系统「降低透明度」：侧栏换实色，工具栏去掉模糊（原生材质自己也会变不透明） */
+/* :root.reduce-transparency 的优先级要压过上面深色那两段（同为 0,2,0，靠后者赢） */
+:root.reduce-transparency {
+  --bg-sidebar: var(--bg-sidebar-solid);
+  --glass-fill: var(--bg-elevated); --glass-card-fill: var(--bg-card); --btn-fill: var(--bg-elevated); --glass-blur: none;
+}
+html.reduce-transparency body { background: var(--window); }
+@media (prefers-reduced-transparency: reduce) {
+  :root:not(.never) {
+    --bg-sidebar: var(--bg-sidebar-solid);
+    --glass-fill: var(--bg-elevated); --glass-card-fill: var(--bg-card); --btn-fill: var(--bg-elevated); --glass-blur: none;
+  }
+  html.native-glass body { background: var(--window); }
+}
+html, body, #app { height: 100%; margin: 0; }
+body {
+  font: 13px/1.45 var(--font);
+  color: var(--text);
+  /* 浏览器预览里没有原生毛玻璃：底下垫实色 + 一层气质轨的淡氛围，模拟侧栏透出桌面的感觉 */
+  background:
+    radial-gradient(120% 80% at 0% 0%, var(--ambient), transparent 60%),
+    var(--window);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+.selectable { user-select: text; -webkit-user-select: text; }
+h1, h2, h3 { font-family: var(--font-display); }
+
+/* ---------- 按钮 ----------
+   次要按钮是一小块玻璃（半透明 + 顶部高光 + 发丝边），主按钮是带釉面的强调色。
+   悬停时一层跟着指针走的柔光（::before，位置由 src/fx/sheen.ts 写进 --mx / --my），按下时弹簧缩一点。 */
+button.btn {
+  position: relative; isolation: isolate;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 28px; padding: 0 12px; border-radius: var(--r-s);
+  border: 0; background: var(--btn-fill); box-shadow: var(--btn-shadow);
+  cursor: pointer; white-space: nowrap; font-weight: 500;
+  transition: scale var(--dur-spring) var(--ease-spring), background-color var(--dur) ease, box-shadow var(--dur) ease, filter var(--dur) ease;
+}
+button.btn::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(90px circle at var(--mx, 50%) var(--my, 50%), var(--glass-sheen), transparent 70%);
+  opacity: 0; transition: opacity 220ms var(--ease-out);
+}
+button.btn:hover:not(:disabled) { background-color: color-mix(in oklab, var(--bg-elevated) 92%, var(--text)); }
+button.btn:hover:not(:disabled)::before { opacity: 1; }
+button.btn:active:not(:disabled) { background-color: color-mix(in oklab, var(--bg-elevated) 86%, var(--text)); scale: 0.97; }
+button.btn:disabled { opacity: 0.5; cursor: default; }
+button.btn.primary {
+  background: var(--btn-gloss), var(--accent-fill); color: var(--text-on-accent);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.28), inset 0 0 0 0.5px rgb(255 255 255 / 0.12),
+    0 0 0 0.5px color-mix(in oklab, var(--accent-fill) 70%, black),
+    0 3px 12px -3px color-mix(in srgb, var(--accent-fill) 60%, transparent);
+}
+button.btn.primary::before { background: radial-gradient(90px circle at var(--mx, 50%) var(--my, 50%), rgb(255 255 255 / 0.26), transparent 70%); }
+button.btn.primary:hover:not(:disabled) { background: var(--btn-gloss), var(--accent-fill-hover); }
+button.btn.primary:active:not(:disabled) { background: var(--btn-gloss), var(--accent-fill-hover); filter: brightness(0.96); }
+button.btn.ghost { background: transparent; box-shadow: none; color: var(--text-2); }
+button.btn.ghost::before, button.btn.plain::before { display: none; }
+button.btn.ghost:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
+button.btn.plain { background: transparent; box-shadow: none; color: var(--text-2); }
+button.btn.danger {
+  background: var(--btn-gloss), #c4291c; color: #fff;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.24), 0 0 0 0.5px #8f1d13, 0 3px 12px -3px rgb(196 41 28 / 0.5);
+}
+button.btn.danger:hover:not(:disabled) { background: var(--btn-gloss), #c4291c; filter: brightness(1.06); }
+button.icon {
+  width: 28px; height: 28px; border: 0; border-radius: var(--r-s); background: transparent; padding: 0;
+  display: inline-grid; place-items: center; cursor: pointer; color: var(--text-2);
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease, scale var(--dur-spring) var(--ease-spring);
+}
+button.icon:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
+button.icon:active:not(:disabled) { scale: 0.92; }
+button.icon:disabled { opacity: 0.4; cursor: default; }
+@media (prefers-reduced-motion: reduce) {
+  button.btn:active:not(:disabled), button.icon:active:not(:disabled) { scale: none; }
+  button.btn::before { display: none; }
+}
+
+input.field, select.field, textarea.field {
+  width: 100%; border: 0; box-shadow: inset 0 0 0 1px var(--border), inset 0 1px 2px rgb(0 0 0 / 0.05); background: var(--bg-input);
+  border-radius: var(--r-s); padding: 5px 8px; outline: none;
+  transition: box-shadow var(--dur) ease;
+}
+input.field:focus, select.field:focus, textarea.field:focus {
+  box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent), 0 0 14px -2px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+kbd {
+  display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px;
+  border-radius: 4px; background: var(--kbd-bg); color: var(--text-2);
+  font: 500 11px/1 var(--font); font-variant-numeric: tabular-nums;
+}
+
+/* 计数徽章：全局统一一种样式，fresh / 强调态用强调色 */
+.badge {
+  min-width: 20px; height: 18px; padding: 0 6px; border-radius: 9px; display: inline-grid; place-items: center;
+  font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1;
+  background: var(--bg-input); color: var(--text-2);
+}
+.badge.strong { background: var(--accent-fill); color: var(--text-on-accent); }
+
+.tag {
+  display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; line-height: 17px;
+  color: var(--tag-color, var(--text-2));
+  background: color-mix(in srgb, var(--tag-color, var(--text-3)) 14%, transparent);
+  white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+}
+
+.state {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  padding: 40px 24px; color: var(--text-3); text-align: center;
+}
+.state .err { color: var(--error); max-width: 360px; word-break: break-word; user-select: text; -webkit-user-select: text; white-space: pre-wrap; }
+
+.spinner {
+  width: 18px; height: 18px; border-radius: 50%;
+  border: 2px solid var(--border-strong); border-top-color: var(--accent);
+}
+
+/* ---------- tooltip：data-tip 写在按钮上，悬停 0.5 秒或键盘聚焦时出现 ---------- */
+[data-tip] { position: relative; }
+[data-tip]::after {
+  content: attr(data-tip); position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+  z-index: 40; pointer-events: none; white-space: nowrap; opacity: 0; visibility: hidden;
+  padding: 4px 8px; border-radius: 6px; font: 500 11.5px/1.3 var(--font); letter-spacing: 0;
+  background: var(--glass-fill); color: var(--text); box-shadow: var(--glass-highlight), var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+}
+[data-tip][data-tip-end]::after { left: auto; right: 0; transform: none; }
+[data-tip][data-tip-start]::after { left: 0; transform: none; }
+/* 贴着窗口底边的按钮（侧栏底部）往上弹，往下会被窗口边裁掉 */
+[data-tip][data-tip-up]::after { top: auto; bottom: calc(100% + 6px); }
+[data-tip]:hover::after { opacity: 1; visibility: visible; transition-delay: 0.5s; }
+[data-tip]:focus-visible::after { opacity: 1; visibility: visible; }
+/* 一键截图时先收起悬停提示，免得拍进图里（screenshot.ts） */
+html.shooting [data-tip]::after { opacity: 0 !important; visibility: hidden !important; transition: none !important; }
+
+/* ---------- 对话框共用 ---------- */
+dialog.sheet {
+  padding: 0; border: 0; border-radius: 14px;
+  background: var(--glass-fill); color: var(--text); box-shadow: var(--glass-highlight), var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+}
+/* 背后压暗一点再轻轻糊开，焦点自然落到弹窗上 */
+dialog.sheet::backdrop {
+  background: var(--sheet-backdrop);
+  -webkit-backdrop-filter: blur(1.5px) saturate(115%); backdrop-filter: blur(1.5px) saturate(115%);
+}
+html.reduce-transparency dialog.sheet::backdrop { background: var(--backdrop); -webkit-backdrop-filter: none; backdrop-filter: none; }
+@media (prefers-reduced-transparency: reduce) {
+  dialog.sheet::backdrop { background: var(--backdrop); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+/* ---------- 液态玻璃 ----------
+   .glass       浮层：真毛玻璃（菜单、下拉、外观面板、提示条；弹窗见上面 dialog.sheet）
+   .glass-card  内容卡片：半透明 + 高光边 + 分层阴影 + 悬停时跟指针走的柔光和 1px 抬起，不开 backdrop-filter
+   高光边（.glass-rim / 弹窗 / .glass-card 的 ::before）是一圈 1px 的渐变：用 mask 挖空中间，只留边。 */
+.glass {
+  background: var(--glass-fill); box-shadow: var(--glass-highlight), var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+}
+.glass-card {
+  position: relative; isolation: isolate;
+  background: var(--glass-card-fill); box-shadow: var(--glass-highlight), var(--glass-card-shadow);
+  transition: translate var(--dur-spring) var(--ease-spring), box-shadow 200ms var(--ease-out), scale var(--dur-spring) var(--ease-spring);
+}
+.glass-card::after {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 0%), var(--glass-sheen), transparent 70%);
+  opacity: 0; transition: opacity 260ms var(--ease-out);
+}
+/* 能点的卡片（.lift）悬停时抬起 1px、影子拉长；纯展示的卡片只有柔光 */
+.glass-card.lift:is(:hover, .menu-open):not(:disabled, .broken) { translate: 0 -1px; box-shadow: var(--glass-highlight), var(--glass-card-shadow-hover); }
+.glass-card:hover:not(:disabled)::after { opacity: 1; }
+dialog.sheet::before, .glass::before, .glass-card::before, .glass-rim::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: var(--glass-rim);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+}
+.glass-card::before { z-index: -1; opacity: 0.8; }
+/* 边缘随光：悬停时高光边上靠近指针的一段亮起来（强调色），跟着指针沿边走；位置同样来自 --mx / --my */
+.glass-card:hover:not(:disabled)::before {
+  opacity: 1;
+  background:
+    radial-gradient(120px circle at var(--mx, 50%) var(--my, 0%), light-dark(var(--accent), color-mix(in oklab, var(--accent) 75%, white)), transparent 70%),
+    var(--glass-rim);
+}
+
+/* 边缘流光：一道光沿着 1px 边一圈圈地走。只给「要你看一眼」的东西用——等你批准的 Agent 申请、刚到的验证码，
+   满屏都在转就没有重点了。只动一个注册过的角度属性，不碰布局；「减少动态效果」时停成一段静止的强调色边。 */
+@property --flow { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+.flow-rim::before, dialog.sheet.flow-rim::before, .glass-card.flow-rim:hover:not(:disabled)::before {
+  opacity: 1;
+  background:
+    conic-gradient(from var(--flow),
+      transparent 0 50%,
+      color-mix(in oklab, var(--accent) 55%, transparent) 68%,
+      light-dark(var(--accent), color-mix(in oklab, var(--accent) 55%, white)) 82%,
+      color-mix(in oklab, var(--accent) 55%, transparent) 92%,
+      transparent),
+    var(--glass-rim);
+  padding: 1.5px;
+  animation: rim-flow 3.6s linear infinite;
+}
+.flow-rim { box-shadow: var(--glass-highlight), var(--glass-card-shadow), 0 0 24px -8px color-mix(in srgb, var(--accent) 55%, transparent); }
+dialog.sheet.flow-rim { box-shadow: var(--glass-highlight), var(--glass-shadow), 0 0 40px -10px color-mix(in srgb, var(--accent) 50%, transparent); }
+@keyframes rim-flow { to { --flow: 360deg; } }
+:root:has(dialog[open]) .glass-card.flow-rim::before { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .flow-rim::before, dialog.sheet.flow-rim::before, .glass-card.flow-rim:hover:not(:disabled)::before { animation: none; --flow: 300deg; }
+}
+html.reduce-transparency :is(dialog.sheet, .glass, .glass-card, .glass-rim)::before { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .glass-card.lift:is(:hover, .menu-open) { translate: none; }
+  .glass-card::after { display: none; }
+}
+
+/* ---------- 动效 ----------
+   弹窗、菜单、提示条、命令面板：位移和缩放走弹簧，透明度单独走 ease-out。
+   系统「减少动态效果」时只剩淡入淡出（同样时长），没有位移和缩放。 */
+@media (prefers-reduced-motion: no-preference) {
+  .spinner { animation: spin 0.8s linear infinite; }
+  .spring-in { animation: rise var(--dur-spring) var(--ease-spring), fade-in var(--dur) var(--ease-out); }
+  /* 弹窗：从稍小、稍糊的状态弹开（缩放走弹簧，模糊和透明度走 ease-out，过冲不会让模糊变负） */
+  dialog.sheet[open] { animation: sheet-in var(--dur-spring) var(--ease-spring), sheet-focus 220ms var(--ease-out); }
+  .toast-enter-active { transition: translate var(--dur-spring) var(--ease-spring), scale var(--dur-spring) var(--ease-spring), opacity var(--dur) var(--ease-out); }
+  .toast-enter-from { translate: 0 14px; scale: 0.94; }
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog.sheet[open], .spring-in { animation: fade-in var(--dur) var(--ease-out); }
+}
+.toast-enter-active { transition: opacity var(--dur) var(--ease-out); }
+.toast-leave-active { transition: opacity var(--dur) var(--ease-out); }
+.toast-enter-from, .toast-leave-to { opacity: 0; }
+dialog.sheet::backdrop { transition: opacity var(--dur) var(--ease-out); }
+@starting-style { dialog.sheet[open]::backdrop { opacity: 0; } }
+[data-tip]::after { transition: opacity var(--dur-fast) ease, visibility var(--dur-fast); }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes rise { from { transform: translateY(10px) scale(0.965); } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes sheet-in { from { transform: translateY(12px) scale(0.94); } }
+@keyframes sheet-focus { from { opacity: 0; filter: blur(8px); } }
+
+/* ---------- View Transitions ----------
+   换色板 / 深浅色：整窗快照交叉淡化（减少动态效果时也是淡化，本来就没有位移）。
+   打开邮件：只有被点的那一行（view-transition-name: mail-hero）从列表位置长成阅读区顶部，其他部分直接换，不截整窗。 */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 260ms; animation-timing-function: var(--ease-out); }
+html.vt-open { view-transition-name: none; }
+html.vt-new .reader .hero { view-transition-name: mail-hero; } /* 新状态里由阅读区标题接住那一行（Reader.vue） */
+html.vt-open::view-transition-group(mail-hero) { animation-duration: 340ms; animation-timing-function: cubic-bezier(0.2, 0.9, 0.25, 1); }
+html.vt-open::view-transition-old(mail-hero), html.vt-open::view-transition-new(mail-hero) { height: 100%; object-fit: none; object-position: left top; }
+html.vt-open::view-transition-old(mail-hero) { animation-duration: 120ms; }
+html.vt-open::view-transition-new(mail-hero) { animation-duration: 220ms; animation-delay: 60ms; }
+@media (prefers-reduced-motion: reduce) {
+  html.vt-open::view-transition-group(mail-hero) { animation: none; }
+}
+
+/* ---------- 一键打码（src/redact.ts）----------
+   挂了 v-redact 的元素在 <html data-redact="on"> 时整体模糊：按自身字号算（0.32em），13px 的地址和 28px 的动态码都认不出，
+   但文字还在原处占位，长度大致可见、布局不跳。悬停、选中都不会露原文（!important 压住各处 :hover 的 filter）。
+   --redact 是 0→1 的系数，在 :root 上过渡 140ms；「减少动态效果」时不过渡，直接切。 */
+@property --redact { syntax: "<number>"; inherits: true; initial-value: 0; }
+:root { --redact: 0; }
+:root[data-redact="on"] { --redact: 1; }
+:root[data-redact] [data-redact] { filter: blur(calc(var(--redact) * 0.32em)) !important; }
+:root[data-redact="on"] [data-redact]:not(input, textarea, select) { user-select: none; -webkit-user-select: none; }
+:root[data-redact="on"] [data-redact] * { user-select: none; -webkit-user-select: none; }
+@media (prefers-reduced-motion: no-preference) {
+  :root { transition: --redact var(--dur) var(--ease-out); }
+}
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 5px; border: 3px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* 成功时刻的星光（src/fx/sparkle.ts）：全窗透明画布，popover 挂到顶层，弹窗上面也看得见 */
+.fx-burst {
+  position: fixed; inset: 0; width: 100vw; height: 100vh; margin: 0; padding: 0; border: 0;
+  background: transparent; pointer-events: none; z-index: 1000; display: none; overflow: visible;
+}
+
+/* ---------- 报错旁的「反馈」按钮（v-report，见 src/feedback.ts） ---------- */
+.has-report { position: relative; padding-right: 78px !important; min-height: 26px; }
+.report-btn {
+  position: absolute; right: 6px; top: 50%; translate: 0 -50%;
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px;
+  border: 0; border-radius: 99px; cursor: pointer; white-space: nowrap;
+  font: 500 11.5px/1 var(--font); color: var(--text-2);
+  background: color-mix(in oklab, var(--text) 8%, transparent);
+  box-shadow: inset 0 0 0 0.5px var(--border);
+  transition: background var(--dur) var(--ease-out), color var(--dur) var(--ease-out), scale var(--dur) var(--ease-out);
+}
+.report-btn svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.report-btn:hover:not(:disabled) { color: var(--accent); background: color-mix(in oklab, var(--accent) 16%, transparent); }
+.report-btn:active:not(:disabled) { scale: 0.94; }
+.report-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.report-btn:disabled { cursor: default; }
+.report-btn[data-state="done"] { color: var(--accent); background: color-mix(in oklab, var(--accent) 14%, transparent); }
+.report-btn .rb-spin {
+  width: 10px; height: 10px; border-radius: 50%;
+  border: 1.5px solid color-mix(in oklab, currentColor 30%, transparent); border-top-color: currentColor;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .report-btn .rb-spin { animation: spin 0.7s linear infinite; }
+  .report-btn.rb-pop { animation: rb-pop 0.42s var(--ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)); }
+}
+@keyframes rb-pop { 0% { scale: 0.8; } 55% { scale: 1.12; } 100% { scale: 1; } }

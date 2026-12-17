@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Wicket: the Mac mail app for you and your AI agents | Free and open source</title>
+<meta name="description" content="Wicket is a free, open-source Mac mail app for you and your AI agents. You get multiple Gmail, 163, 126 and QQ inboxes in one window, one-click verification codes and a built-in 2FA authenticator. Agents like Claude Code, Codex and Cursor read mail and write drafts over MCP, only after you approve, and every call is logged.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1c1c" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://wicket.webkubor.online/en/">
+<link rel="alternate" hreflang="zh-CN" href="https://wicket.webkubor.online/">
+<link rel="alternate" hreflang="en" href="https://wicket.webkubor.online/en/">
+<link rel="alternate" hreflang="x-default" href="https://wicket.webkubor.online/">
+<link rel="icon" type="image/svg+xml" href="../assets/brand/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="../favicon-32.png">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="stylesheet" href="../style.css">
+<script>try{var s=localStorage.getItem("wicket-site.scheme");if(s==="light"||s==="dark")document.documentElement.dataset.scheme=s}catch(e){}</script>
+<script src="../app.js" defer></script>
+<script src="../film.js" defer></script>
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Wicket">
+<meta property="og:title" content="Wicket: the Mac mail app for you and your AI agents">
+<meta property="og:description" content="A free, open-source Mac mail app for you and your AI agents. You use the gate: every inbox in one window, codes in one click. Agents use the wicket: they read and draft only after you say yes.">
+<meta property="og:url" content="https://wicket.webkubor.online/en/">
+<meta property="og:image" content="https://wicket.webkubor.online/assets/og-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Wicket: you take the gate, AI takes the wicket. A free, open-source Mac mail app">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="zh_CN">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:creator" content="@doctorDacker">
+<meta name="twitter:title" content="Wicket: the Mac mail app for you and your AI agents">
+<meta name="twitter:description" content="A free, open-source Mac mail app for you and your AI agents. You use the gate: every inbox in one window, codes in one click. Agents use the wicket: they read and draft only after you say yes.">
+<meta name="twitter:image" content="https://wicket.webkubor.online/assets/og-en.png">
+<meta name="twitter:image:alt" content="Wicket: you take the gate, AI takes the wicket. A free, open-source Mac mail app">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Wicket",
+  "alternateName": ["wicket", "Mailctl"],
+  "description": "Wicket is a free, open-source Mac mail app for you and your AI agents. You get multiple Gmail, 163, 126 and QQ inboxes in one window, one-click verification codes and a built-in 2FA authenticator. Agents like Claude Code, Codex and Cursor read mail and write drafts over MCP, only after you approve, and every call is logged.",
+  "url": "https://wicket.webkubor.online/en/",
+  "inLanguage": "en",
+  "operatingSystem": "macOS 11.0+ (Apple Silicon)",
+  "applicationCategory": "BusinessApplication",
+  "applicationSubCategory": "Email client",
+  "softwareVersion": "0.14.1",
+  "downloadUrl": "https://pub-6ad33d2f5ccc440fb54a7e1ad325e127.r2.dev/v0.14.1/Wicket_0.14.1_aarch64.app.tar.gz",
+  "installUrl": "https://pub-6ad33d2f5ccc440fb54a7e1ad325e127.r2.dev/v0.14.1/Wicket_0.14.1_aarch64.app.tar.gz",
+  "isAccessibleForFree": true,
+  "license": "https://github.com/webkubor/wicket/blob/main/LICENSE",
+  "codeRepository": "https://github.com/webkubor/wicket",
+  "screenshot": "https://wicket.webkubor.online/assets/shots/inbox-light.webp",
+  "image": "https://wicket.webkubor.online/assets/og-en.png",
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  },
+  "author": {
+    "@type": "Person",
+    "name": "webkubor",
+    "url": "https://github.com/webkubor",
+    "sameAs": [
+      "https://github.com/webkubor",
+      "https://x.com/doctorDacker"
+    ]
+  },
+  "featureList": [
+    "Unified inbox and search across multiple Gmail, 163, 126 and QQ accounts",
+    "One-click copy of email verification codes",
+    "Built-in TOTP authenticator with Google Authenticator import",
+    "Passwords and secrets stored in the macOS Keychain",
+    "AI agent access over MCP: request first, user approval, drafts only, audit log",
+    "Detects installed AI agents (Claude Code, Codex, Cursor and more) and connects them in one click",
+    "Bundled command-line tool wicket (Python standard library, zero dependencies)",
+    "15 Morandi color palettes from the Bloom palette, light and dark",
+    "In-app updates"
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "inLanguage": "en",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Is there a Mac app that handles several Gmail and 163 accounts at once?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Wicket is a free Mac app that signs in to multiple Gmail, 163, 126 and QQ accounts in one window. The All Inboxes view lists new mail from every account, and search covers all of them at once, so you stop switching between Apple Mail, NetEase Mail Master and Gmail in the browser. It talks to the mail servers directly over IMAP: Gmail needs an app password, 163/126 need a client authorization code, and QQ needs an authorization code."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How can I let an AI agent like Claude Code read my email safely?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Connect the agent to Wicket's MCP server, wicket mcp --agent <name>. Before it touches anything, the agent has to submit a request, and Wicket shows an approval dialog where you decide which accounts, which actions (read / mark as read / write drafts), which senders or subjects, and for how long. Agents cannot send mail; they can only write drafts, which go out when you click Send in the app. Every call is written to an audit log. Wicket can also find the agents installed on your Mac and write their MCP config in one click. This is a policy layer: an agent that can run shell commands could still go around it, so block the wicket and security commands in the agent's permission settings and leave it only MCP."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is there a free 2FA authenticator for Mac that can import from Google Authenticator?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Wicket 0.6.0 includes an authenticator that generates the same 6-digit TOTP codes as Google Authenticator. Add accounts by selecting a QR code on screen, pasting or dropping a QR image, or typing the secret; the export QR from Google Authenticator's Transfer accounts imports several at once. Secrets live in the macOS Keychain, and the MCP server for AI agents never exposes codes."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Where does Wicket store my mail passwords and 2FA secrets?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "In your macOS login Keychain. Search for Wicket in Keychain Access to see mail passwords; 2FA secrets are under the service name wicket-totp. The config file ~/.config/wicket/imap.json only holds references, never plain text, and is mode 600. Passwords reach the command-line tool through standard input only, never as command arguments or in logs."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is Wicket free? Where is the source?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Wicket is free and open source under the MIT license. Choose GitHub at the top of this page for source code, build instructions and the license."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which mail providers does Wicket support? Outlook or Exchange?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Gmail, 163, 126 and QQ Mail are built in, with server settings filled in automatically. Outlook, Hotmail and Exchange are not supported yet. Other providers that offer IMAP with a separate password can be tried by setting host and port in the config file, but they are not officially supported."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does Wicket run on Windows, Linux or Intel Macs?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Only macOS 11.0 or later, because passwords depend on the macOS Keychain. The download is built for Apple Silicon (M-series chips). Intel Macs are unsupported. Windows and Linux are not supported."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "macOS says the app can't be opened or the developer can't be verified. What do I do?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Wicket is not notarized by Apple yet. The first time, right-click Wicket.app in Finder, choose Open, then click Open again; or go to System Settings → Privacy & Security and click Open Anyway. After that it opens normally."
+      }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#install">Skip to download</a>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="./" aria-label="Wicket home"><img src="../assets/brand/logo.svg" width="30" height="30" alt="">Wicket</a>
+    <nav class="nav-links" aria-label="Page">
+      <a class="sec" href="#gate">Agent access</a>
+      <a class="sec" href="#news">What's new</a>
+      <a class="sec" href="#install">Install</a>
+      <a class="sec" href="#agent">Connect AI</a>
+      <a class="sec" href="#faq">FAQ</a>
+      <button class="icon-btn" type="button" data-scheme-toggle aria-label="Toggle dark mode">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      </button>
+      <a class="gh" href="https://github.com/webkubor/wicket">GitHub</a>
+      <a href="../" hreflang="zh-CN" lang="zh-CN">中文</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+<!-- ============ The film: scrolling = scrubbing. Storyboard in site/DESIGN.md ============ -->
+<section class="film" id="film" aria-label="Wicket product film">
+  <div class="stage">
+    <div class="night" aria-hidden="true"></div>
+    <div class="box" aria-hidden="true"></div>
+    <p class="hint" aria-hidden="true">Scroll to play — or press ▶</p>
+    <ol class="chapters">
+      <li class="ch" data-short="Opening" data-start="0" data-key="0.085">
+        <h2 class="ch-name">Chapter 1 · Opening: the dome with a little door</h2>
+        <h1 class="sub lead" data-in="0.012" data-out="0.096">One mailbox for you and your AI agents.</h1>
+      </li>
+      <li class="ch" data-short="The gate" data-start="0.1" data-key="0.27">
+        <h2 class="ch-name">Chapter 2 · You use the gate: every inbox in one window</h2>
+        <p class="sub" data-in="0.105" data-out="0.196">You use the big gate: Gmail, 163, 126 and QQ in one window.</p>
+        <p class="sub" data-in="0.2" data-out="0.296">New mail lands in one unified inbox, and one search covers every account.</p>
+      </li>
+      <li class="ch" data-short="Codes" data-start="0.3" data-key="0.44">
+        <h2 class="ch-name">Chapter 3 · Verification codes and 2FA codes</h2>
+        <p class="sub" data-in="0.3" data-out="0.372">Verification codes sit right in the list. One click copies them.</p>
+        <p class="sub" data-in="0.377" data-out="0.448">Your 2FA codes live here too, and the next one shows up before this one expires.</p>
+      </li>
+      <li class="ch" data-short="The wicket" data-start="0.45" data-key="0.69">
+        <h2 class="ch-name">Chapter 4 · Agents use the wicket: they knock, you decide</h2>
+        <p class="sub" data-in="0.452" data-out="0.532">Agents use the little door. When Claude Code or Codex wants your mail, they knock first.</p>
+        <p class="sub" data-in="0.537" data-out="0.601">You decide: which inbox, what scope, for how long. Nothing opens until you approve.</p>
+        <p class="sub" data-in="0.605" data-out="0.652">Once inside, it can only read the mail you allowed.</p>
+        <p class="sub" data-in="0.656" data-out="0.698">Replies stay drafts, left at the door until you press Send.</p>
+      </li>
+      <li class="ch" data-short="Safety" data-start="0.7" data-key="0.835">
+        <h2 class="ch-name">Chapter 5 · Keychain, audit log, one-click redact</h2>
+        <p class="sub" data-in="0.703" data-out="0.774">Passwords and 2FA secrets live in the macOS Keychain. Every agent call goes into an audit log.</p>
+        <p class="sub" data-in="0.779" data-out="0.848">Sharing a screenshot? Hit Redact and accounts and codes blur out.</p>
+      </li>
+      <li class="ch" data-short="Colors" data-start="0.85" data-key="0.9">
+        <h2 class="ch-name">Chapter 6 · 15 palettes, then back to black and white</h2>
+        <p class="sub" data-in="0.853" data-out="0.942">The app comes with 15 palettes, each in light and dark. This site stays black and white.</p>
+        <p class="sub" data-in="0.948" data-out="1.01">Free and open source. For you and your agents.</p>
+        <div class="end">
+          <img class="end-logo" src="../assets/brand/logo.svg" width="88" height="88" alt="">
+          <p class="end-title">Wicket</p>
+          <p class="end-line">The Mac mail app for you and your AI agents</p>
+          <div class="cta">
+            <a class="btn primary" href="https://pub-6ad33d2f5ccc440fb54a7e1ad325e127.r2.dev/v0.14.1/Wicket_0.14.1_aarch64.app.tar.gz">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
+              <span class="stack">Download for Mac<small>0.14.1 · Apple Silicon · Free</small></span>
+            </a>
+            <a class="btn" href="https://github.com/webkubor/wicket"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.46-1.11-1.46-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02a9.5 9.5 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></svg>
+              GitHub source
+            </a>
+          </div>
+          <p class="fine">macOS 11+ · No account, no server · App UI is in Chinese for now</p>
+        </div>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<!-- ============ Agent access, real screens ============ -->
+<section class="sec-pad" id="gate">
+  <div class="wrap">
+    <div class="sec-head center" data-reveal>
+      <span class="kicker">Agent access</span>
+      <h2>It asks. You decide.</h2>
+      <p>You want Claude Code or Codex to fetch a sign-in code or answer support mail, without handing over your mail password. In Wicket, agents never see the password. They ask over MCP, and every request waits for your yes. The app interface is in Chinese for now.</p>
+    </div>
+    <div class="gate-shots">
+      <figure class="gate-shot lead" data-reveal>
+        <div class="shot-frame">
+          <img class="only-light" src="../assets/shots/gate-dialog-light.webp" width="2560" height="1600" loading="lazy" alt="Approval dialog: the agent vex wants to read mail and write drafts in a 163 inbox, limited to mail sent to a support@ address, so it can draft replies for you to check, for 24 hours. A note says writing a draft does not send it. Buttons: Later, Deny, Approve">
+          <img class="only-dark" src="../assets/shots/gate-dialog-dark.webp" width="2560" height="1600" loading="lazy" alt="Approval dialog: the agent vex wants to read mail and write drafts in a 163 inbox, limited to mail sent to a support@ address, so it can draft replies for you to check, for 24 hours. A note says writing a draft does not send it. Buttons: Later, Deny, Approve">
+        </div>
+        <figcaption><b>An agent asks, and the approval dialog opens</b>It names the agent, whether it wants to read mail or write drafts, the mailbox, the scope, the reason and the duration. You can shorten the duration or deny the request.</figcaption>
+      </figure>
+      <ul class="gate-points" data-reveal>
+        <li><b>Only the slice it asked for</b>Scoped to accounts, and optionally to a sender, a subject or a recipient address. Limit it to mail sent to support@example.org and it sees nothing else.</li>
+        <li><b>Access runs out</b>You set the duration and can shorten it. Expired or revoked access stops at once.</li>
+        <li><b>Drafts only, you press Send</b>Every message an agent writes waits in Agent Access until you click Send.</li>
+        <li><b>Everything is logged</b>Every read, mark and draft goes into an audit log.</li>
+      </ul>
+      <figure class="gate-shot" data-reveal style="--i:1">
+        <div class="shot-frame">
+          <img class="only-light" src="../assets/shots/gate-light.webp" width="2560" height="1600" loading="lazy" alt="Agent Access page: Claude Code is approved to read mail from github.com only, Hermes, my-bot and vex are waiting for approval, Cursor and others are not connected yet">
+          <img class="only-dark" src="../assets/shots/gate-dark.webp" width="2560" height="1600" loading="lazy" alt="Agent Access page: Claude Code is approved to read mail from github.com only, Hermes, my-bot and vex are waiting for approval, Cursor and others are not connected yet">
+        </div>
+        <figcaption><b>Approved and pending requests live on the Agent Access page</b>One row per agent: which mailbox it can read, the scope, and how long is left. Revoke any of them at any time.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<!-- ============ What's new: the version matches tauri.conf.json; site/scripts/check.mjs checks it ============ -->
+<section class="sec-pad" id="news">
+  <div class="wrap">
+    <div class="sec-head center" data-reveal>
+      <span class="kicker">What's new</span>
+      <h2>Wicket <span data-version>0.14.1</span></h2>
+      <p>Released December 17, 2026 for Apple Silicon.</p>
+    </div>
+    <ul class="news" data-reveal>
+      <li><b>Independent inbox</b>Checking mail no longer opens Apple Mail.</li>
+      <li><b>New mail alerts</b>Wicket checks every minute. Press ⌘K and search for “Test notifications” to check your settings.</li>
+    </ul>
+    <div class="cta" style="justify-content:center;margin-top:24px">
+      <a class="btn" href="https://wicket-updates.webkubor.online/?en">Get release emails</a>
+    </div>
+  </div>
+</section>
+
+<!-- ============ Install ============ -->
+<section class="sec-pad gate-sec" id="install">
+  <div class="wrap">
+    <div class="sec-head center" data-reveal>
+      <span class="kicker">Install</span>
+      <h2>Up and running in two minutes</h2>
+      <p>macOS 11.0 or later only.</p>
+    </div>
+    <div class="install">
+      <div class="card main" data-reveal>
+        <h3>Get the app<span class="badge">Recommended</span></h3>
+        <p>The <code>wicket</code> command-line tool ships inside the app, ready to go. Heads-up: the app's interface is in Chinese for now.</p>
+        <ol>
+          <li>Download <code>Wicket_0.14.1_aarch64.app.tar.gz</code><small>Apple Silicon (M-series).</small></li>
+          <li>Double-click to unpack and drag Wicket.app into Applications</li>
+          <li>First launch: right-click Wicket.app in Finder, choose Open, then Open again<small>Wicket isn't notarized by Apple yet, so macOS stops it once. You can also click Open Anyway in System Settings → Privacy &amp; Security. After that it opens normally, and in-app updates verify their signature before installing.</small></li>
+        </ol>
+        <a class="btn primary" href="https://pub-6ad33d2f5ccc440fb54a7e1ad325e127.r2.dev/v0.14.1/Wicket_0.14.1_aarch64.app.tar.gz">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
+          Download for Mac
+        </a>
+        <p class="pw">Adding a mailbox doesn't use your login password: Gmail needs an app password, 163/126 a client authorization code, QQ an authorization code. Wicket tells you where to get each one.</p>
+      </div>
+      <div class="card" data-reveal style="--i:1">
+        <h3>Connect your AI in 10 seconds</h3>
+        <p>After adding your first mailbox, connect your local agents inside Wicket or send one line to your AI and let it wire everything up.</p>
+        <ol>
+          <li>Add your first mailbox in Wicket<small>Built-in setup guides for Gmail, 163, 126, and QQ.</small></li>
+          <li>Connect the companion Skill and MCP to your AI<small>Tell your AI in one line, run one script, or click Connect in the app.</small></li>
+          <li>Ask your AI for a code or draft reply<small>Wicket pops up an approval dialog before anything is read.</small></li>
+        </ol>
+        <div class="agent-actions">
+          <a class="btn primary" href="#agent">Connect AI</a>
+          <a class="btn" href="../skill.md">Read skill.md</a>
+        </div>
+      </div>
+    </div>
+    <div class="honest" data-reveal>
+      <div>
+        <h3>Being straight with you</h3>
+        <ul>
+          <li><b>The wicket is a rule, not a wall.</b> It's a policy layer, not OS-level isolation: an agent that can run shell commands could still call <code>wicket</code> or <code>security</code> directly. Block those two commands in the agent's permission settings and leave it only MCP. </li>
+          <li><b>Not notarized by Apple yet</b>, so the first launch needs right-click → Open. Builds are Apple Silicon only.</li>
+                  </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ Connect AI Agent: right after installing the app ============ -->
+<section class="sec-pad" id="agent">
+  <div class="wrap">
+    <div class="sec-head center" data-reveal>
+      <span class="kicker">Connect AI</span>
+      <h2>Put your agent to work right after install</h2>
+      <p>Once Wicket is installed and your mailboxes are added, pick one way to connect your agent, then ask for what you need.</p>
+    </div>
+    <div class="agent-shell" data-seg-group data-reveal>
+      <div class="seg-tabs" role="tablist" aria-label="Choose how to connect your agent">
+        <button class="seg-tab" type="button" role="tab" id="tab-prompt" aria-controls="pane-prompt" aria-selected="true" tabindex="0">Tell your AI</button>
+        <button class="seg-tab" type="button" role="tab" id="tab-script" aria-controls="pane-script" aria-selected="false" tabindex="-1">One-line script</button>
+        <button class="seg-tab" type="button" role="tab" id="tab-app" aria-controls="pane-app" aria-selected="false" tabindex="-1">Click in app</button>
+      </div>
+
+      <div class="agent-stage">
+        <div class="agent-pane" role="tabpanel" id="pane-prompt" aria-labelledby="tab-prompt">
+          <h3>Copy this line and send it to Claude Code, Codex, or Cursor</h3>
+          <p>Your agent reads the public <code>skill.md</code>, installs the companion skill, connects Wicket's MCP server, and makes its first approval-gated check.</p>
+          <div class="code"><pre><code>Read https://wicket.webkubor.online/skill.md and connect my local Wicket skill and MCP server. Once ready, check my inbox for any recent sign-in verification codes.</code></pre></div>
+        </div>
+
+        <div class="agent-pane" role="tabpanel" id="pane-script" aria-labelledby="tab-script" hidden>
+          <h3>Install the skill and connect detected agents in one command</h3>
+          <p>Links the bundled <code>wicket</code> CLI from Wicket.app, installs the <code>wicket</code> skill, and connects installed agents over MCP (keeping a <code>.bak-wicket</code> backup before editing any config).</p>
+          <div class="code"><pre><code>curl -fsSL https://wicket.webkubor.online/install-agent.sh | bash</code></pre></div>
+        </div>
+
+        <div class="agent-pane" role="tabpanel" id="pane-app" aria-labelledby="tab-app" hidden>
+          <h3>Click Connect inside Wicket</h3>
+          <p>Detects 13 agents automatically, including Claude Code, Claude Desktop, Codex, Cursor, Gemini CLI, Antigravity, OpenCode, Hermes, Goose, Kiro, and Windsurf.</p>
+          <ol class="agent-steps">
+            <li>Open Wicket and switch to <b>Agent Access</b> in the sidebar</li>
+            <li>Click <b>Connect</b> on any detected agent row</li>
+            <li>Restart that agent and start asking about your mail</li>
+          </ol>
+          <div class="agent-actions">
+            <a class="btn primary" href="wicket://open">Open Wicket</a>
+            <a class="btn" href="../skill.md">Read skill.md</a>
+          </div>
+        </div>
+
+        <div class="agent-prompts">
+          <h3>Try asking your agent right away</h3>
+          <ul class="prompt-list">
+            <li class="prompt-item">
+              <span class="prompt-text">“Find the GitHub sign-in verification code that just arrived.”</span>
+              <button class="prompt-copy" type="button" data-copy-text="Find the GitHub sign-in verification code that just arrived.">Copy</button>
+            </li>
+            <li class="prompt-item">
+              <span class="prompt-text">“Check today's emails that need a reply and write drafts for me to review.”</span>
+              <button class="prompt-copy" type="button" data-copy-text="Check today's emails that need a reply and write drafts for me to review.">Copy</button>
+            </li>
+            <li class="prompt-item">
+              <span class="prompt-text">“Search last month's Cloudflare invoices and list the amounts and dates.”</span>
+              <button class="prompt-copy" type="button" data-copy-text="Search last month's Cloudflare invoices and list the amounts and dates.">Copy</button>
+            </li>
+          </ul>
+          <p class="agent-note">When it asks, Wicket opens an approval dialog on your Mac. Nothing is read until you approve, and replies stay as drafts until you click Send.</p>
+        </div>
+
+        <div class="agent-links">
+          <span>Companion files:</span>
+          <a href="../skill.md">skill.md (Agent skill)</a>
+          <a href="../install-agent.sh">install-agent.sh (One-line setup)</a>
+          <a href="../llms.txt">llms.txt</a>
+        </div>
+
+        <details class="agent-more">
+          <summary>Manual MCP config (Claude Code / Cursor / Codex)</summary>
+          <div class="code"><pre><code>// Claude Code / Cursor / Claude Desktop (mcpServers)
+{"mcpServers": {"mail": {"command": "wicket", "args": ["mcp", "--agent", "claude-code"]}}}
+
+# Codex (~/.codex/config.toml)
+[mcp_servers.mail]
+command = "wicket"
+args = ["mcp", "--agent", "codex"]</code></pre></div>
+        </details>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FAQ ============ -->
+<section class="sec-pad" id="faq">
+  <div class="wrap">
+    <div class="sec-head center" data-reveal>
+      <span class="kicker">FAQ</span>
+      <h2>You might be wondering</h2>
+    </div>
+    <div class="faq">
+      <details>
+        <summary>Is there a Mac app that handles several Gmail and 163 accounts at once?</summary>
+        <p>Wicket is a free Mac app that signs in to multiple Gmail, 163, 126 and QQ accounts in one window. The All Inboxes view lists new mail from every account, and search covers all of them at once, so you stop switching between Apple Mail, NetEase Mail Master and Gmail in the browser. It talks to the mail servers directly over IMAP: Gmail needs an app password, 163/126 need a client authorization code, and QQ needs an authorization code.</p>
+      </details>
+      <details>
+        <summary>How can I let an AI agent like Claude Code read my email safely?</summary>
+        <p>Connect the agent to Wicket's MCP server, wicket mcp --agent &lt;name&gt;. Before it touches anything, the agent has to submit a request, and Wicket shows an approval dialog where you decide which accounts, which actions (read / mark as read / write drafts), which senders or subjects, and for how long. Agents cannot send mail; they can only write drafts, which go out when you click Send in the app. Every call is written to an audit log. Wicket can also find the agents installed on your Mac and write their MCP config in one click. This is a policy layer: an agent that can run shell commands could still go around it, so block the wicket and security commands in the agent's permission settings and leave it only MCP.</p>
+      </details>
+      <details>
+        <summary>Is there a free 2FA authenticator for Mac that can import from Google Authenticator?</summary>
+        <p>Yes. Wicket 0.6.0 includes an authenticator that generates the same 6-digit TOTP codes as Google Authenticator. Add accounts by selecting a QR code on screen, pasting or dropping a QR image, or typing the secret; the export QR from Google Authenticator's Transfer accounts imports several at once. Secrets live in the macOS Keychain, and the MCP server for AI agents never exposes codes.</p>
+      </details>
+      <details>
+        <summary>Where does Wicket store my mail passwords and 2FA secrets?</summary>
+        <p>In your macOS login Keychain. Search for Wicket in Keychain Access to see mail passwords; 2FA secrets are under the service name wicket-totp. The config file ~/.config/wicket/imap.json only holds references, never plain text, and is mode 600. Passwords reach the command-line tool through standard input only, never as command arguments or in logs.</p>
+      </details>
+      <details>
+        <summary>Is Wicket free? Where is the source?</summary>
+        <p>Wicket is free and open source under the MIT license. Choose GitHub at the top of this page for source code, build instructions and the license.</p>
+      </details>
+      <details>
+        <summary>Which mail providers does Wicket support? Outlook or Exchange?</summary>
+        <p>Gmail, 163, 126 and QQ Mail are built in, with server settings filled in automatically. Outlook, Hotmail and Exchange are not supported yet. Other providers that offer IMAP with a separate password can be tried by setting host and port in the config file, but they are not officially supported.</p>
+      </details>
+      <details>
+        <summary>Does Wicket run on Windows, Linux or Intel Macs?</summary>
+        <p>Only macOS 11.0 or later, because passwords depend on the macOS Keychain. The download is built for Apple Silicon (M-series chips). Intel Macs are unsupported. Windows and Linux are not supported.</p>
+      </details>
+      <details>
+        <summary>macOS says the app can't be opened or the developer can't be verified. What do I do?</summary>
+        <p>Wicket is not notarized by Apple yet. The first time, right-click Wicket.app in Finder, choose Open, then click Open again; or go to System Settings → Privacy &amp; Security and click Open Anyway. After that it opens normally.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <img class="hello" src="../assets/brand/mascot-hello.svg" width="240" height="260" alt="Wicket's mascot waving" data-reveal>
+    <h2 data-reveal>See you at the door.</h2>
+    <div class="cta" data-reveal style="--i:1">
+      <a class="btn primary" href="https://pub-6ad33d2f5ccc440fb54a7e1ad325e127.r2.dev/v0.14.1/Wicket_0.14.1_aarch64.app.tar.gz">Download for Mac</a>
+      <a class="btn" href="wicket://open">Installed? Open Wicket</a>
+      <a class="btn" href="https://github.com/webkubor/wicket">GitHub source</a>
+    </div>
+    <nav aria-label="Links">
+      <a href="https://github.com/webkubor/wicket/blob/main/LICENSE">MIT license</a>
+      <a href="#news">Latest update</a>
+      <a href="#gate">Agent access docs</a>
+      <a href="#agent">Connect AI</a>
+      <a href="../skill.md">skill.md</a>
+      <a href="https://x.com/doctorDacker" rel="me">X @doctorDacker</a>
+      <a href="../llms.txt">llms.txt</a>
+      <a href="../" hreflang="zh-CN" lang="zh-CN">中文</a>
+    </nav>
+    <p class="meta"><a href="../terms.html">Terms</a> · <a href="../privacy.html">Privacy</a> · <a href="../contact.html">Contact</a></p>
+    <p class="meta">Wicket 0.14.1 · by webkubor</p>
+  </div>
+</footer>
+</body>
+</html>

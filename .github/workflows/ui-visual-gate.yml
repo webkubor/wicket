@@ -1,0 +1,22 @@
+name: UI Visual Gate
+
+on:
+  push:
+    branches: [main]
+    paths: ['desktop/**', '.github/workflows/ui-visual-gate.yml']
+  pull_request:
+    paths: ['desktop/**', '.github/workflows/ui-visual-gate.yml']
+  workflow_dispatch:
+
+jobs:
+  ui-visual-gate:
+    uses: webkubor/app-ci/.github/workflows/ui-visual-gate.yml@v1.2.0
+    with:
+      package-manager: pnpm
+      pnpm-version: '10'
+      install-dir: desktop
+      build-command: pnpm build
+      start-command: pnpm exec vite preview --host 127.0.0.1 --port 4173
+      url: http://127.0.0.1:4173
+      themes: dark,light
+      vlm: off

@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""从旧名 mailctl 迁移到 wicket：配置目录、钥匙串条目、Agent 的 MCP 配置、旧命令软链。
+
+`wicket migrate --json` 手动跑；`wicket` 每次启动时若发现 ~/.config/mailctl 还在，也会自动跑一次。
+可以重复跑：已经迁好的跳过。钥匙串条目先复制到新服务名、读回核对一致，才删旧条目。
+"""
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SECURITY_BIN = "/usr/bin/security"
+OLD_NAME = "mailctl"
+SERVICES = {"mailctl": "wicket", "mailctl-totp": "wicket-totp"}
+OLD_REF = "keychain://mailctl/"
+NEW_REF = "keychain://wicket/"
+
+
+def home() -> Path:
+    return Path(os.environ.get("WICKET_MIGRATE_HOME") or Path.home())
+
+
+def _quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def kc_read(service: str, account: str) -> str | None:
+    try:
+        proc = subprocess.run([SECURITY_BIN, "find-generic-password", "-s", service, "-a", account, "-w"],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.rstrip("\n") or None
+
+
+def kc_write(service: str, account: str, value: str, label: str) -> bool:
+    if "\n" in value or "\r" in value:
+        return False
+    command = (f"add-generic-password -U -s {service} -a {_quote(account)} -l {_quote(label)} "
+               f"-w {_quote(value)}\n")
+    try:
+        proc = subprocess.run([SECURITY_BIN, "-i"], input=command, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return proc.returncode == 0
+
+
+def kc_delete(service: str, account: str) -> None:
+    try:
+        subprocess.run([SECURITY_BIN, "delete-generic-password", "-s", service, "-a", account],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def move_secret(old_service: str, account: str, label: str) -> str:
+    """返回 moved / already / missing / failed。"""
+    new_service = SERVICES[old_service]
+    old = kc_read(old_service, account)
+    if old is None:
+        return "already" if kc_read(new_service, account) is not None else "missing"
+    if not kc_write(new_service, account, old, label) or kc_read(new_service, account) != old:
+        return "failed"
+    kc_delete(old_service, account)
+    return "moved"
+
+
+def _write_json(path: Path, data) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+    os.replace(tmp, path)
+
+
+def migrate() -> dict:
+    report: dict = {"config_dir": None, "accounts": [], "totp": [], "agents": [], "removed_links": [],
+                    "problems": []}
+    cfg = home() / ".config"
+    old_dir, new_dir = cfg / OLD_NAME, cfg / "wicket"
+
+    # 1. 配置目录整体改名
+    if old_dir.is_dir() and not old_dir.is_symlink():
+        if new_dir.exists():
+            report["problems"].append(f"{old_dir} 和 {new_dir} 都在，没有合并，请手动处理")
+        else:
+            old_dir.rename(new_dir)
+            report["config_dir"] = str(new_dir)
+
+    # 2. 邮箱密码：钥匙串 mailctl → wicket，配置里的引用一起改
+    imap = new_dir / "imap.json"
+    if imap.exists():
+        try:
+            data = json.loads(imap.read_text(encoding="utf-8"))
+        except ValueError:
+            data = None
+            report["problems"].append(f"{imap} 不是合法 JSON，跳过")
+        accounts = data.get("accounts") if isinstance(data, dict) else data if isinstance(data, list) else None
+        changed = False
+        for acc in accounts or []:
+            ref = acc.get("secret", "") if isinstance(acc, dict) else ""
+            if not ref.startswith(OLD_REF):
+                continue
+            address = ref[len(OLD_REF):]
+            result = move_secret("mailctl", address, f"Wicket {address}")
+            report["accounts"].append({"email": address, "result": result})
+            if result in ("moved", "already"):
+                acc["secret"] = NEW_REF + address
+                changed = True
+            else:
+                report["problems"].append(f"{address} 的密码没迁过去（{result}），旧条目保留")
+        if changed:
+            _write_json(imap, data)
+
+    # 3. 动态码密钥：mailctl-totp → wicket-totp
+    totp = new_dir / "totp.json"
+    if totp.exists():
+        try:
+            items = json.loads(totp.read_text(encoding="utf-8")).get("items", [])
+        except (ValueError, AttributeError):
+            items = []
+            report["problems"].append(f"{totp} 读不了，跳过")
+        for it in items:
+            label = " / ".join(x for x in (it.get("issuer"), it.get("account")) if x)
+            result = move_secret("mailctl-totp", it["id"], f"Wicket 动态码 {label}")
+            if result != "already":
+                report["totp"].append({"id": it["id"], "result": result})
+            if result in ("missing", "failed"):
+                report["problems"].append(f"动态码 {label or it['id']} 的密钥没迁过去（{result}）")
+
+    # 4. Agent 的 MCP 配置：mailctl mcp → wicket mcp
+    try:
+        loader = importlib.machinery.SourceFileLoader("wicket_gate_migrate", str(HERE / "wicket-gate"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        gate = importlib.util.module_from_spec(spec)
+        loader.exec_module(gate)
+        report["agents"] = gate.relink_legacy()
+    except Exception as exc:  # noqa: BLE001 —— Agent 配置迁不了不影响邮箱本身
+        report["problems"].append(f"Agent 配置没改完：{type(exc).__name__}: {exc}")
+
+    # 5. 旧命令软链
+    for name in ("mailctl", "mailtui"):
+        link = home() / ".local" / "bin" / name
+        if link.is_symlink():
+            link.unlink()
+            report["removed_links"].append(str(link))
+    return report
+
+
+def needed() -> bool:
+    return (home() / ".config" / OLD_NAME).is_dir()
+
+
+def main(argv: list[str] | None = None) -> int:
+    report = migrate()
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if not report["problems"] else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

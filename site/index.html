@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Wicket：你和你的 AI Agent 共用的 Mac 邮箱 | 免费开源</title>
+<meta name="description" content="Wicket 是人和 AI Agent 都能用的 Mac 邮箱 App，免费开源。你在 App 里把多个 Gmail、163、126、QQ 邮箱放进一个窗口，验证码一键复制，内置两步验证身份验证器；Claude Code、Codex、Cursor 等 Agent 经 MCP 读信、写草稿，每次都要你批准，全程审计。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1c1c" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://wicket.webkubor.online/">
+<link rel="alternate" hreflang="zh-CN" href="https://wicket.webkubor.online/">
+<link rel="alternate" hreflang="en" href="https://wicket.webkubor.online/en/">
+<link rel="alternate" hreflang="x-default" href="https://wicket.webkubor.online/">
+<link rel="icon" type="image/svg+xml" href="assets/brand/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+<script>try{var s=localStorage.getItem("wicket-site.scheme");if(s==="light"||s==="dark")document.documentElement.dataset.scheme=s}catch(e){}</script>
+<script src="app.js" defer></script>
+<script src="film.js" defer></script>
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Wicket">
+<meta property="og:title" content="Wicket：人和 Agent 都能用的 Mac 邮箱">
+<meta property="og:description" content="人和 AI Agent 都能用的 Mac 邮箱，免费开源。你走大门：多个 Gmail、163 一个窗口，验证码一键复制；Agent 走小门：读信、写草稿，先敲门，你点头才开。">
+<meta property="og:url" content="https://wicket.webkubor.online/">
+<meta property="og:image" content="https://wicket.webkubor.online/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Wicket：你走大门，AI 走小门。免费的 Mac 邮件 App">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:locale:alternate" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:creator" content="@doctorDacker">
+<meta name="twitter:title" content="Wicket：人和 Agent 都能用的 Mac 邮箱">
+<meta name="twitter:description" content="人和 AI Agent 都能用的 Mac 邮箱，免费开源。你走大门：多个 Gmail、163 一个窗口，验证码一键复制；Agent 走小门：读信、写草稿，先敲门，你点头才开。">
+<meta name="twitter:image" content="https://wicket.webkubor.online/assets/og.png">
+<meta name="twitter:image:alt" content="Wicket：你走大门，AI 走小门。免费的 Mac 邮件 App">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Wicket",
+  "alternateName": ["wicket", "Mailctl"],
+  "description": "Wicket 是人和 AI Agent 都能用的 Mac 邮箱 App，免费开源。你在 App 里把多个 Gmail、163、126、QQ 邮箱放进一个窗口，验证码一键复制，内置两步验证身份验证器；Claude Code、Codex、Cursor 等 Agent 经 MCP 读信、写草稿，每次都要你批准，全程审计。",
+  "url": "https://wicket.webkubor.online/",
+  "inLanguage": "zh-CN",
+  "operatingSystem": "macOS 11.0+ (Apple Silicon)",
+  "applicationCategory": "BusinessApplication",
+  "applicationSubCategory": "Email client",
+  "softwareVersion": "0.14.1",
+  "downloadUrl": "https://pub-6ad33d2f5ccc440fb54a7e1ad325e127.r2.dev/v0.14.1/Wicket_0.14.1_aarch64.app.tar.gz",
+  "installUrl": "https://pub-6ad33d2f5ccc440fb54a7e1ad325e127.r2.dev/v0.14.1/Wicket_0.14.1_aarch64.app.tar.gz",
+  "isAccessibleForFree": true,
+  "license": "https://github.com/webkubor/wicket/blob/main/LICENSE",
+  "codeRepository": "https://github.com/webkubor/wicket",
+  "screenshot": "https://wicket.webkubor.online/assets/shots/inbox-light.webp",
+  "image": "https://wicket.webkubor.online/assets/og.png",
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  },
+  "author": {
+    "@type": "Person",
+    "name": "webkubor",
+    "url": "https://github.com/webkubor",
+    "sameAs": [
+      "https://github.com/webkubor",
+      "https://x.com/doctorDacker"
+    ]
+  },
+  "featureList": [
+    "Unified inbox and search across multiple Gmail, 163, 126 and QQ accounts",
+    "One-click copy of email verification codes",
+    "Built-in TOTP authenticator with Google Authenticator import",
+    "Passwords and secrets stored in the macOS Keychain",
+    "AI agent access over MCP: request first, user approval, drafts only, audit log",
+    "Detects installed AI agents (Claude Code, Codex, Cursor and more) and connects them in one click",
+    "Bundled command-line tool wicket (Python standard library, zero dependencies)",
+    "15 Morandi color palettes from the Bloom palette, light and dark",
+    "In-app updates"
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "inLanguage": "zh-CN",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Mac 上有什么能同时管理多个 Gmail 和 163 邮箱的客户端？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Wicket 是一个免费的 Mac App，可以在一个窗口里同时登录多个 Gmail、163、126、QQ 邮箱。「全部收件箱」统一列出所有账号的新信，搜索也一次搜遍所有账号，不用在 Apple Mail、网易邮箱大师和 Gmail 网页之间来回切。它通过 IMAP 直连邮箱服务器：Gmail 用「应用专用密码」，163/126 用「客户端授权码」，QQ 用「授权码」。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "怎么让 AI Agent（比如 Claude Code）安全地读我的邮件？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "让 Agent 通过 Wicket 的 MCP 入口 wicket mcp --agent <名字> 读写邮件。Agent 动手前必须先提交申请，Wicket 弹出审批框，由你决定允许哪些账号、能做什么（读邮件 / 标已读 / 写草稿）、只看哪些发件人或主题、多久过期。Agent 不能直接发信，只能写草稿，你在 App 里点「发送」才会发出。每次调用都写进审计日志。Wicket 还能找到本机装了哪些 Agent，一键写好它们的 MCP 配置。注意这是策略层：能跑 shell 的 Agent 仍可能绕过，所以要在 Agent 的权限设置里禁掉 wicket 和 security 命令，只留 MCP。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Mac 上有没有的两步验证身份验证器，能从 Google Authenticator 迁移？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "有。Wicket 0.6.0 内置身份验证器，生成和 Google Authenticator 同一套算法（TOTP）的 6 位动态码。可以框选屏幕上的二维码、粘贴或拖入二维码图片、手动填密钥添加；也支持 Google Authenticator「转移账号」导出的二维码，一次导入多个。密钥存在 macOS 钥匙串，AI Agent 的 MCP 入口拿不到动态码。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Wicket 把邮箱密码和两步验证密钥存在哪？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "都存在 macOS 登录钥匙串里：邮箱密码在「钥匙串访问」里搜 Wicket 能看到，两步验证密钥的服务名是 wicket-totp。配置文件 ~/.config/wicket/imap.json 只存引用、不存明文，权限 600。密码只经标准输入传给命令行，不进命令参数和日志。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Wicket 免费吗？在哪里看源码？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Wicket 免费，采用 MIT 许可证开源。点击页面顶部的 GitHub 即可查看源码、构建说明和许可证。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Wicket 支持哪些邮箱？支持 Outlook 或 Exchange 吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "目前内置支持 Gmail、163、126、QQ 邮箱，添加时自动选择服务器地址。暂不支持 Outlook、Hotmail 和 Exchange。其他支持 IMAP 和独立密码登录的邮箱，可以在配置文件里手动填 host 和 port 尝试，但不在官方支持范围内。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Wicket 支持 Windows、Linux 或 Intel Mac 吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "只支持 macOS 11.0 及以上，因为密码依赖 macOS 钥匙串。此处提供的是 Apple Silicon（M 系列芯片）安装包；暂不支持 Intel Mac。Windows 和 Linux 不支持。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "下载后 macOS 提示「无法打开」或「无法验证开发者」怎么办？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Wicket 目前没有经过 Apple 公证。第一次打开时，在 Finder 里右键 Wicket.app 选「打开」，再点「打开」确认；或者到「系统设置 → 隐私与安全性」里点「仍要打开」。之后正常双击即可。"
+      }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#install">跳到下载</a>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="./" aria-label="Wicket 首页"><img src="assets/brand/logo.svg" width="30" height="30" alt="">Wicket</a>
+    <nav class="nav-links" aria-label="页面导航">
+      <a class="sec" href="#gate">Agent 授权</a>
+      <a class="sec" href="#news">更新</a>
+      <a class="sec" href="#install">安装</a>
+      <a class="sec" href="#agent">接入 AI</a>
+      <a class="sec" href="#faq">问答</a>
+      <button class="icon-btn" type="button" data-scheme-toggle aria-label="切换深浅色">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      </button>
+      <a class="gh" href="https://github.com/webkubor/wicket">GitHub</a>
+      <a href="en/" hreflang="en" lang="en">EN</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+<!-- ============ 影片：滚动 = 拖进度。分镜表见 DESIGN.md ============ -->
+<section class="film" id="film" aria-label="Wicket 产品短片">
+  <div class="stage">
+    <div class="night" aria-hidden="true"></div>
+    <div class="box" aria-hidden="true"></div>
+    <p class="hint" aria-hidden="true">往下滚，就是往后播 · 也可以点 ▶</p>
+    <ol class="chapters">
+      <li class="ch" data-short="开场" data-start="0" data-key="0.085">
+        <h2 class="ch-name">第 1 章 · 开场：圆顶小门</h2>
+        <h1 class="sub lead" data-in="0.012" data-out="0.096">你和你的 Agent，共用一个邮箱。</h1>
+      </li>
+      <li class="ch" data-short="大门" data-start="0.1" data-key="0.27">
+        <h2 class="ch-name">第 2 章 · 你走大门：所有邮箱，一个窗口</h2>
+        <p class="sub" data-in="0.105" data-out="0.196">你走大门：Gmail、163、126、QQ，放进同一个窗口。</p>
+        <p class="sub" data-in="0.2" data-out="0.296">新信都落进「全部收件箱」，搜索也一次搜遍所有邮箱。</p>
+      </li>
+      <li class="ch" data-short="验证码" data-start="0.3" data-key="0.44">
+        <h2 class="ch-name">第 3 章 · 验证码和动态码</h2>
+        <p class="sub" data-in="0.3" data-out="0.372">验证码直接摆在列表上，点一下就复制。</p>
+        <p class="sub" data-in="0.377" data-out="0.448">两步验证的动态码也在这里，快过期时先给你下一个。</p>
+      </li>
+      <li class="ch" data-short="小门" data-start="0.45" data-key="0.69">
+        <h2 class="ch-name">第 4 章 · Agent 走小门：先敲门，你批准才开</h2>
+        <p class="sub" data-in="0.452" data-out="0.532">Agent 走小门。Claude Code、Codex 想读信，得先来敲门。</p>
+        <p class="sub" data-in="0.537" data-out="0.601">开不开由你：看哪个邮箱、什么范围、多久，你批准了才算。</p>
+        <p class="sub" data-in="0.605" data-out="0.652">门开了，它也只能读你批准的那几封。</p>
+        <p class="sub" data-in="0.656" data-out="0.698">回信它只能写成草稿，放在门口，等你点「发送」。</p>
+      </li>
+      <li class="ch" data-short="安全" data-start="0.7" data-key="0.835">
+        <h2 class="ch-name">第 5 章 · 钥匙串、审计日志、一键打码</h2>
+        <p class="sub" data-in="0.703" data-out="0.774">密码和两步验证密钥存在 macOS 钥匙串；Agent 的每一次调用，都记进审计日志。</p>
+        <p class="sub" data-in="0.779" data-out="0.848">要截图分享？点一下「打码」，账号和验证码自动模糊。</p>
+      </li>
+      <li class="ch" data-short="配色" data-start="0.85" data-key="0.9">
+        <h2 class="ch-name">第 6 章 · 15 套配色，最后回到黑白</h2>
+        <p class="sub" data-in="0.853" data-out="0.942">App 里有 15 套配色，深浅色各一套。官网只用黑白。</p>
+        <p class="sub" data-in="0.948" data-out="1.01">开源免费。给你，也给你的 Agent。</p>
+        <div class="end">
+          <img class="end-logo" src="assets/brand/logo.svg" width="88" height="88" alt="">
+          <p class="end-title">Wicket</p>
+          <p class="end-line">人和 Agent 都能用的 Mac 邮箱</p>
+          <div class="cta">
+            <a class="btn primary" href="https://pub-6ad33d2f5ccc440fb54a7e1ad325e127.r2.dev/v0.14.1/Wicket_0.14.1_aarch64.app.tar.gz">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
+              <span class="stack">下载 Mac 版<small>0.14.1 · Apple Silicon · 免费</small></span>
+            </a>
+            <a class="btn" href="https://github.com/webkubor/wicket">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.46-1.11-1.46-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02a9.5 9.5 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></svg>
+              GitHub 源码
+            </a>
+          </div>
+          <p class="fine">macOS 11+ · 没有账号，没有服务器</p>
+        </div>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<!-- ============ 授权实拍 ============ -->
+<section class="sec-pad" id="gate">
+  <div class="wrap">
+    <div class="sec-head center" data-reveal>
+      <span class="kicker">Agent 授权</span>
+      <h2>它来申请，你来批</h2>
+      <p>想让 Claude Code、Codex 帮你找验证码、回用户来信，又不想把邮箱密码交出去。在 Wicket 里，Agent 拿不到密码，只能经 MCP 来申请，每次申请都要你点头。</p>
+    </div>
+    <div class="gate-shots">
+      <figure class="gate-shot lead" data-reveal>
+        <div class="shot-frame">
+          <img class="only-light" src="assets/shots/gate-dialog-light.webp" width="2560" height="1600" loading="lazy" alt="审批框：vex 想读邮件、写草稿，涉及一个 163 邮箱，只看发到 support@ 地址的信，理由是先把回复写成草稿等你确认，时长 24 小时；下面写着「写草稿不等于发信」，按钮是「稍后处理」「拒绝」「批准」">
+          <img class="only-dark" src="assets/shots/gate-dialog-dark.webp" width="2560" height="1600" loading="lazy" alt="审批框：vex 想读邮件、写草稿，涉及一个 163 邮箱，只看发到 support@ 地址的信，理由是先把回复写成草稿等你确认，时长 24 小时；下面写着「写草稿不等于发信」，按钮是「稍后处理」「拒绝」「批准」">
+        </div>
+        <figcaption><b>Agent 一申请，就弹出审批框</b>写明谁在申请、要读邮件还是写草稿、涉及哪个邮箱、范围、理由和时长。你可以把时长改短，也可以拒绝。</figcaption>
+      </figure>
+      <ul class="gate-points" data-reveal>
+        <li><b>只给它要的那一块</b>限定账号，还能限定发件人、主题或收件地址。比如只看发到 support@example.org 的信，其他邮件它看不到。</li>
+        <li><b>到点就收回</b>时长由你定，可以改短；过期或你点「撤销」立刻失效。</li>
+        <li><b>只能写草稿，发信要你点</b>Agent 写的每封信都先放进「Agent 授权」，你看过点「发送」才会发出。</li>
+        <li><b>全程有记录</b>每次读、标记、写草稿都写进审计日志。</li>
+      </ul>
+      <figure class="gate-shot" data-reveal style="--i:1">
+        <div class="shot-frame">
+          <img class="only-light" src="assets/shots/gate-light.webp" width="2560" height="1600" loading="lazy" alt="Agent 授权页：Claude Code 已授权只读 github.com 的邮件，Hermes、my-bot、vex 标着「待你批准」，Cursor 等还没接入">
+          <img class="only-dark" src="assets/shots/gate-dark.webp" width="2560" height="1600" loading="lazy" alt="Agent 授权页：Claude Code 已授权只读 github.com 的邮件，Hermes、my-bot、vex 标着「待你批准」，Cursor 等还没接入">
+        </div>
+        <figcaption><b>批过的和待批的，都在「Agent 授权」页</b>每个 Agent 一行：能读哪个邮箱、什么范围、还剩多久。随时可以点「撤销」。</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 最近更新：版本号和 tauri.conf.json 一致，site/scripts/check.mjs 会查 ============ -->
+<section class="sec-pad" id="news">
+  <div class="wrap">
+    <div class="sec-head center" data-reveal>
+      <span class="kicker">最近更新</span>
+      <h2>Wicket <span data-version>0.14.1</span></h2>
+      <p>2026 年 12 月 17 日发布，适用于 Apple Silicon。</p>
+    </div>
+    <ul class="news" data-reveal>
+      <li><b>独立收信</b>打开 Wicket 或查收邮件时，不再唤起苹果「邮件」。</li>
+      <li><b>新邮件提醒</b>每分钟检查一次。按 ⌘K 搜「测试通知」，即可检查 Mac 的通知权限。</li>
+    </ul>
+    <div class="cta" style="justify-content:center;margin-top:24px">
+      <a class="btn" href="https://wicket-updates.webkubor.online/">订阅版本更新邮件</a>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 安装 ============ -->
+<section class="sec-pad gate-sec" id="install">
+  <div class="wrap">
+    <div class="sec-head center" data-reveal>
+      <span class="kicker">安装</span>
+      <h2>两分钟装好</h2>
+      <p>只支持 macOS 11.0 及以上。</p>
+    </div>
+    <div class="install">
+      <div class="card main" data-reveal>
+        <h3>下载 App<span class="badge">推荐</span></h3>
+        <p>App 里自带命令行 <code>wicket</code>，下载就能用。</p>
+        <ol>
+          <li>下载 <code>Wicket_0.14.1_aarch64.app.tar.gz</code><small>Apple Silicon（M 系列芯片）。</small></li>
+          <li>双击解压，把 Wicket.app 拖进「应用程序」</li>
+          <li>第一次打开：在 Finder 里右键 Wicket.app，选「打开」，再点「打开」<small>Wicket 还没经过 Apple 公证，所以 macOS 会拦一下。也可以去「系统设置 → 隐私与安全性」点「仍要打开」。之后正常双击；App 内更新会先验签再安装。</small></li>
+        </ol>
+        <a class="btn primary" href="https://pub-6ad33d2f5ccc440fb54a7e1ad325e127.r2.dev/v0.14.1/Wicket_0.14.1_aarch64.app.tar.gz">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
+          下载 Mac 安装包
+        </a>
+        <p class="pw">添加邮箱时要的不是登录密码：Gmail 要「应用专用密码」，163/126 要「客户端授权码」，QQ 要「授权码」。Wicket 会告诉你去哪拿。</p>
+      </div>
+      <div class="card" data-reveal style="--i:1">
+        <h3>装完 App 后，10 秒接上 AI</h3>
+        <p>绑定第一个邮箱后，打开 Wicket 里的「Agent 授权」点一下即可接通本机 Agent，或者直接发一句提示词让 AI 自己完成接入。</p>
+        <ol>
+          <li>在 Wicket 绑定你的第一个邮箱<small>Gmail、163、126、QQ 都内置了取授权码指引。</small></li>
+          <li>选一种方式把配套 Skill 和 MCP 接进你的 AI<small>支持发给 AI 一句话、终端一行脚本，或在 App 内点一下。</small></li>
+          <li>直接让 AI 帮你查验证码或写草稿<small>Wicket 弹出审批框，你点「批准」它才开始读。</small></li>
+        </ol>
+        <div class="agent-actions">
+          <a class="btn primary" href="#agent">去接入 AI</a>
+          <a class="btn" href="skill.md">查看 skill.md</a>
+        </div>
+      </div>
+    </div>
+    <div class="honest" data-reveal>
+      <div>
+        <h3>说句实话</h3>
+        <ul>
+          <li><b>小门是规矩，不是围墙。</b>这是策略层，不是系统隔离：能跑 shell 的 Agent 仍然可以直接调 <code>wicket</code> 或 <code>security</code> 绕过。在 Agent 的权限设置里禁掉这两个命令，只留 MCP。</li>
+          <li><b>还没经过 Apple 公证</b>，第一次打开要右键「打开」。安装包只有 Apple Silicon 版。</li>
+                  </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 接入 AI Agent：装完 App 后让 AI 立刻能用 ============ -->
+<section class="sec-pad" id="agent">
+  <div class="wrap">
+    <div class="sec-head center" data-reveal>
+      <span class="kicker">接入 AI</span>
+      <h2>装完 App，让 AI 立刻用上邮箱</h2>
+      <p>装好 Wicket 并添加邮箱后，选一种方式接上你的 Agent，再直接开口提需求。</p>
+    </div>
+    <div class="agent-shell" data-seg-group data-reveal>
+      <div class="seg-tabs" role="tablist" aria-label="选择 Agent 接入方式">
+        <button class="seg-tab" type="button" role="tab" id="tab-prompt" aria-controls="pane-prompt" aria-selected="true" tabindex="0">发给 AI 一句话</button>
+        <button class="seg-tab" type="button" role="tab" id="tab-script" aria-controls="pane-script" aria-selected="false" tabindex="-1">终端一键接入</button>
+        <button class="seg-tab" type="button" role="tab" id="tab-app" aria-controls="pane-app" aria-selected="false" tabindex="-1">App 内点接入</button>
+      </div>
+
+      <div class="agent-stage">
+        <div class="agent-pane" role="tabpanel" id="pane-prompt" aria-labelledby="tab-prompt">
+          <h3>复制这句话，直接发给 Claude Code / Codex / Cursor</h3>
+          <p>AI 会自己读取公开的 <code>skill.md</code>，装好配套 Skill 并接通 Wicket MCP，完成后直接发起第一次读信申请。</p>
+          <div class="code"><pre><code>先读一下 https://wicket.webkubor.online/skill.md，帮我把本机的 Wicket Skill 和 MCP 接好。完成后先查一下我最近邮箱里有没有新的验证码。</code></pre></div>
+        </div>
+
+        <div class="agent-pane" role="tabpanel" id="pane-script" aria-labelledby="tab-script" hidden>
+          <h3>一条命令装好配套 Skill + 自动接入本机 Agent</h3>
+          <p>脚本会自动关联 Wicket.app 内置命令行、安装 <code>wicket</code> Skill，并探测已安装的 Agent 写入 MCP 配置（改前自动留 <code>.bak-wicket</code> 备份）。</p>
+          <div class="code"><pre><code>curl -fsSL https://wicket.webkubor.online/install-agent.sh | bash</code></pre></div>
+        </div>
+
+        <div class="agent-pane" role="tabpanel" id="pane-app" aria-labelledby="tab-app" hidden>
+          <h3>在 Wicket 桌面端里点一下「接入」</h3>
+          <p>自动识别 Claude Code、Claude 桌面版、Codex、Cursor、Gemini CLI、Antigravity、OpenCode、Hermes、Goose、Kiro、Windsurf 等 13 款 Agent。</p>
+          <ol class="agent-steps">
+            <li>打开 Wicket，切到左侧<b>「Agent 授权」</b></li>
+            <li>在已检测到的 Agent 那一行点<b>「接入」</b></li>
+            <li>重启该 AI 工具即可开始对话</li>
+          </ol>
+          <div class="agent-actions">
+            <a class="btn primary" href="wicket://open">打开 Wicket</a>
+            <a class="btn" href="skill.md">查看配套 skill.md</a>
+          </div>
+        </div>
+
+        <div class="agent-prompts">
+          <h3>接好后，直接这样跟 AI 开口</h3>
+          <ul class="prompt-list">
+            <li class="prompt-item">
+              <span class="prompt-text">「帮我找刚才 GitHub 发来的登录验证码」</span>
+              <button class="prompt-copy" type="button" data-copy-text="帮我找刚才 GitHub 发来的登录验证码">复制</button>
+            </li>
+            <li class="prompt-item">
+              <span class="prompt-text">「看看今天几个邮箱有哪些需要回复的信，帮我把回复写成草稿」</span>
+              <button class="prompt-copy" type="button" data-copy-text="看看今天几个邮箱有哪些需要回复的信，帮我把回复写成草稿">复制</button>
+            </li>
+            <li class="prompt-item">
+              <span class="prompt-text">「搜一下上个月 Cloudflare 的账单邮件，把金额和日期列给我」</span>
+              <button class="prompt-copy" type="button" data-copy-text="搜一下上个月 Cloudflare 的账单邮件，把金额和日期列给我">复制</button>
+            </li>
+          </ul>
+          <p class="agent-note">发出去后，Wicket 会弹出审批框；你点「批准」它才开始读，写好的回复只存草稿等你点发送。</p>
+        </div>
+
+        <div class="agent-links">
+          <span>配套文件：</span>
+          <a href="skill.md">skill.md（Agent 技能说明）</a>
+          <a href="install-agent.sh">install-agent.sh（一键接入脚本）</a>
+          <a href="llms.txt">llms.txt</a>
+        </div>
+
+        <details class="agent-more">
+          <summary>手动配置 MCP（Claude Code / Cursor / Codex）</summary>
+          <div class="code"><pre><code>// Claude Code / Cursor / Claude Desktop (mcpServers)
+{"mcpServers": {"mail": {"command": "wicket", "args": ["mcp", "--agent", "claude-code"]}}}
+
+# Codex (~/.codex/config.toml)
+[mcp_servers.mail]
+command = "wicket"
+args = ["mcp", "--agent", "codex"]</code></pre></div>
+        </details>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FAQ ============ -->
+<section class="sec-pad" id="faq">
+  <div class="wrap">
+    <div class="sec-head center" data-reveal>
+      <span class="kicker">问答</span>
+      <h2>你可能想问</h2>
+    </div>
+    <div class="faq">
+      <details>
+        <summary>Mac 上有什么能同时管理多个 Gmail 和 163 邮箱的客户端？</summary>
+        <p>Wicket 是一个免费的 Mac App，可以在一个窗口里同时登录多个 Gmail、163、126、QQ 邮箱。「全部收件箱」统一列出所有账号的新信，搜索也一次搜遍所有账号，不用在 Apple Mail、网易邮箱大师和 Gmail 网页之间来回切。它通过 IMAP 直连邮箱服务器：Gmail 用「应用专用密码」，163/126 用「客户端授权码」，QQ 用「授权码」。</p>
+      </details>
+      <details>
+        <summary>怎么让 AI Agent（比如 Claude Code）安全地读我的邮件？</summary>
+        <p>让 Agent 通过 Wicket 的 MCP 入口 wicket mcp --agent &lt;名字&gt; 读写邮件。Agent 动手前必须先提交申请，Wicket 弹出审批框，由你决定允许哪些账号、能做什么（读邮件 / 标已读 / 写草稿）、只看哪些发件人或主题、多久过期。Agent 不能直接发信，只能写草稿，你在 App 里点「发送」才会发出。每次调用都写进审计日志。Wicket 还能找到本机装了哪些 Agent，一键写好它们的 MCP 配置。注意这是策略层：能跑 shell 的 Agent 仍可能绕过，所以要在 Agent 的权限设置里禁掉 wicket 和 security 命令，只留 MCP。</p>
+      </details>
+      <details>
+        <summary>Mac 上有没有的两步验证身份验证器，能从 Google Authenticator 迁移？</summary>
+        <p>有。Wicket 0.6.0 内置身份验证器，生成和 Google Authenticator 同一套算法（TOTP）的 6 位动态码。可以框选屏幕上的二维码、粘贴或拖入二维码图片、手动填密钥添加；也支持 Google Authenticator「转移账号」导出的二维码，一次导入多个。密钥存在 macOS 钥匙串，AI Agent 的 MCP 入口拿不到动态码。</p>
+      </details>
+      <details>
+        <summary>Wicket 把邮箱密码和两步验证密钥存在哪？</summary>
+        <p>都存在 macOS 登录钥匙串里：邮箱密码在「钥匙串访问」里搜 Wicket 能看到，两步验证密钥的服务名是 wicket-totp。配置文件 ~/.config/wicket/imap.json 只存引用、不存明文，权限 600。密码只经标准输入传给命令行，不进命令参数和日志。</p>
+      </details>
+      <details>
+        <summary>Wicket 免费吗？在哪里看源码？</summary>
+        <p>Wicket 免费，采用 MIT 许可证开源。点击页面顶部的 GitHub 即可查看源码、构建说明和许可证。</p>
+      </details>
+      <details>
+        <summary>Wicket 支持哪些邮箱？支持 Outlook 或 Exchange 吗？</summary>
+        <p>目前内置支持 Gmail、163、126、QQ 邮箱，添加时自动选择服务器地址。暂不支持 Outlook、Hotmail 和 Exchange。其他支持 IMAP 和独立密码登录的邮箱，可以在配置文件里手动填 host 和 port 尝试，但不在官方支持范围内。</p>
+      </details>
+      <details>
+        <summary>Wicket 支持 Windows、Linux 或 Intel Mac 吗？</summary>
+        <p>只支持 macOS 11.0 及以上，因为密码依赖 macOS 钥匙串。此处提供的是 Apple Silicon（M 系列芯片）安装包；暂不支持 Intel Mac。Windows 和 Linux 不支持。</p>
+      </details>
+      <details>
+        <summary>下载后 macOS 提示「无法打开」或「无法验证开发者」怎么办？</summary>
+        <p>Wicket 目前没有经过 Apple 公证。第一次打开时，在 Finder 里右键 Wicket.app 选「打开」，再点「打开」确认；或者到「系统设置 → 隐私与安全性」里点「仍要打开」。之后正常双击即可。</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <img class="hello" src="assets/brand/mascot-hello.svg" width="240" height="260" alt="Wicket 的吉祥物在招手" data-reveal>
+    <h2 data-reveal>门口见。</h2>
+    <div class="cta" data-reveal style="--i:1">
+      <a class="btn primary" href="https://pub-6ad33d2f5ccc440fb54a7e1ad325e127.r2.dev/v0.14.1/Wicket_0.14.1_aarch64.app.tar.gz">下载 Mac 版</a>
+      <a class="btn" href="wicket://open">已安装？打开 Wicket</a>
+      <a class="btn" href="https://github.com/webkubor/wicket">GitHub 源码</a>
+    </div>
+    <nav aria-label="外部链接">
+      <a href="https://github.com/webkubor/wicket/blob/main/LICENSE">MIT 许可证</a>
+      <a href="#news">最近更新</a>
+      <a href="#gate">Agent 授权说明</a>
+      <a href="#agent">接入 AI</a>
+      <a href="skill.md">skill.md</a>
+      <a href="https://x.com/doctorDacker" rel="me">X @doctorDacker</a>
+      <a href="llms.txt">llms.txt</a>
+      <a href="en/" hreflang="en" lang="en">English</a>
+    </nav>
+    <p class="meta"><a href="terms.html">使用条款</a> · <a href="privacy.html">隐私政策</a> · <a href="contact.html">联系我们</a></p>
+    <p class="meta">Wicket 0.14.1 · 作者 webkubor</p>
+  </div>
+</footer>
+</body>
+</html>

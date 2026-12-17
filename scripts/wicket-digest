@@ -1,0 +1,1212 @@
+#!/usr/bin/env python3
+"""wicket-digest：邮件日报 + 飞书 / 企业微信推送。
+
+`wicket digest <子命令> --json`，契约见 docs/digest.md。
+
+- 配置（重点、触发、渠道名称）存 ~/.config/wicket/digest.json，权限 600。
+- webhook 地址和签名密钥存钥匙串（服务名 wicket-push，账户名 = 渠道 id），只从 stdin 读，不进参数、不出输出。
+- 总结默认用内置规则；可以交给本机 Agent（claude / codex / 自定义命令），失败自动退回内置规则。
+- 验证码类邮件只计数，主题和正文不进材料、不进推送。
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import copy
+import fcntl
+import hashlib
+import hmac
+import json
+import os
+import plistlib
+import re
+import secrets
+import shutil
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from email.utils import parseaddr
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+WICKET = HERE / "wicket"
+KEYCHAIN_SERVICE = "wicket-push"
+SECURITY_BIN = "/usr/bin/security"
+LAUNCHD_LABEL = "dev.wicket.digest"
+TICK_SECONDS = 300
+MAX_STDIN = 64 * 1024
+MAX_SKILL = 32 * 1024
+WECOM_LIMIT = 4000  # 企业微信 markdown 上限 4096 字节，留点余量给截断说明
+WICKET_TIMEOUT = 150
+BIN_DIRS = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "~/.local/share/mise/shims",
+            "~/.npm-global/bin", "~/.bun/bin", "~/.cargo/bin")
+WEEKDAY = "一二三四五六日"
+
+CHANNEL_TYPES = {"feishu": "飞书", "wecom": "企业微信"}
+URL_RULES = {
+    "feishu": re.compile(r"^https://open\.(feishu\.cn|larksuite\.com)/open-apis/bot/v2/hook/[A-Za-z0-9_-]{8,}$"),
+    "wecom": re.compile(r"^https://qyapi\.weixin\.qq\.com/cgi-bin/webhook/send\?key=[A-Za-z0-9_-]{8,}$"),
+}
+URL_HINT = {
+    "feishu": "飞书群机器人地址应该是 https://open.feishu.cn/open-apis/bot/v2/hook/… 这种格式",
+    "wecom": "企业微信群机器人地址应该是 https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=… 这种格式",
+}
+
+AGENTS = {
+    "claude-code": {"label": "Claude Code", "bin": "claude"},
+    "codex": {"label": "Codex", "bin": "codex"},
+    "custom": {"label": "自定义命令", "bin": None},
+}
+
+CODE_RE = re.compile(r"验证码|校验码|动态码|确认码|登录码|verification code|security code|one[- ]time|"
+                     r"\bOTP\b|\b2FA\b|login code|sign[- ]in code|confirm(ation)? code|passcode", re.I)
+REPLY_RE = re.compile(r"^\s*(re|回复|答复|aw|sv)\s*[:：]", re.I)
+NOREPLY_RE = re.compile(r"no[-_.]?reply|do[-_.]?not[-_.]?reply|mailer-daemon|newsletter|bounce|"
+                        r"<(gitlab|github|jira|confluence|notify|notifications?|alerts?|system|bot|robot|news|"
+                        r"marketing|info|hello|team|support|service|updates?)@", re.I)
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "version": 1,
+    "accounts": ["*"],
+    "window_hours": 24,
+    "per_account": 60,
+    "focus": {
+        "vip_senders": [],
+        "keywords": ["发票", "合同", "付款", "账单", "截止", "面试", "offer", "invoice", "deadline", "urgent"],
+        "mute_senders": [],
+    },
+    "summarizer": {"mode": "builtin", "agent": "claude-code", "command": "", "timeout": 180},
+    "triggers": {
+        "daily": {"enabled": False, "time": "09:00", "weekdays": [1, 2, 3, 4, 5, 6, 7], "push": True},
+        "new_mail": {"enabled": False, "push": True},
+        "agent_submit": {"enabled": True, "push": True},
+    },
+    "push": {"enabled": False},
+    "channels": [],
+}
+
+
+class DigestError(Exception):
+    pass
+
+
+# ---------- 存储 ----------
+
+def digest_dir() -> Path:
+    env = os.environ.get("WICKET_DIGEST_DIR")
+    return Path(env).expanduser() if env else Path.home() / ".config" / "wicket"
+
+
+def config_path() -> Path:
+    return digest_dir() / "digest.json"
+
+
+def data_dir() -> Path:
+    return digest_dir() / "digest"
+
+
+def custom_skill_path() -> Path:
+    return digest_dir() / "digest-skill.md"
+
+
+def _write_private(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def _read_json(path: Path, default: Any) -> Any:
+    if not path.exists():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise DigestError(f"读不了 {path}") from None
+
+
+def _fill(base: Any, saved: Any) -> Any:
+    """按默认结构补齐：缺的字段用默认值，类型不对的字段丢掉用默认值。"""
+    if isinstance(base, dict) and isinstance(saved, dict):
+        out = {}
+        for k, v in base.items():
+            out[k] = _fill(v, saved[k]) if k in saved else copy.deepcopy(v)
+        return out
+    if type(saved) is type(base) or (isinstance(base, list) and isinstance(saved, list)):
+        return saved
+    return copy.deepcopy(base)
+
+
+def load_config() -> dict:
+    saved = _read_json(config_path(), {})
+    cfg = _fill(DEFAULT_CONFIG, saved if isinstance(saved, dict) else {})
+    cfg["channels"] = [c for c in (saved.get("channels") or []) if isinstance(c, dict) and c.get("id")] \
+        if isinstance(saved, dict) else []
+    return cfg
+
+
+def save_config(cfg: dict) -> None:
+    _write_private(config_path(), json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
+
+
+@contextmanager
+def locked():
+    d = digest_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    with open(d / "digest.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def now() -> datetime:
+    return datetime.now().astimezone()
+
+
+# ---------- 配置校验 ----------
+
+def _check(path: str, value: Any, base: Any) -> None:
+    if isinstance(base, bool):
+        if not isinstance(value, bool):
+            raise DigestError(f"{path} 要 true 或 false")
+    elif isinstance(base, int):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise DigestError(f"{path} 要整数")
+    elif isinstance(base, str):
+        if not isinstance(value, str):
+            raise DigestError(f"{path} 要字符串")
+    elif isinstance(base, list):
+        if not isinstance(value, list):
+            raise DigestError(f"{path} 要数组")
+
+
+def merge_patch(cfg: dict, patch: Any, path: str = "") -> None:
+    if not isinstance(patch, dict):
+        raise DigestError("要改的配置必须是 JSON 对象")
+    base = _get(DEFAULT_CONFIG, path)
+    for key, value in patch.items():
+        here = f"{path}.{key}" if path else key
+        if here in ("version", "channels"):
+            raise DigestError(f"{here} 不能在这里改")
+        if not isinstance(base, dict) or key not in base:
+            raise DigestError(f"不认识的配置项：{here}")
+        if isinstance(base[key], dict):
+            merge_patch(cfg[key], value, here)
+        else:
+            _check(here, value, base[key])
+            cfg[key] = value
+    if not path:
+        validate(cfg)
+
+
+def _get(d: dict, path: str) -> Any:
+    for part in [p for p in path.split(".") if p]:
+        d = d[part]
+    return d
+
+
+def _clean_list(values: list, name: str, limit: int = 100) -> list[str]:
+    out = []
+    for v in values:
+        if not isinstance(v, str):
+            raise DigestError(f"{name} 里只能放文字")
+        v = v.strip()
+        if v and v not in out:
+            out.append(v[:120])
+    if len(out) > limit:
+        raise DigestError(f"{name} 最多 {limit} 个")
+    return out
+
+
+def validate(cfg: dict) -> None:
+    if not 1 <= cfg["window_hours"] <= 168:
+        raise DigestError("window_hours 要在 1–168 之间")
+    if not 1 <= cfg["per_account"] <= 200:
+        raise DigestError("per_account 要在 1–200 之间")
+    cfg["accounts"] = _clean_list(cfg["accounts"], "accounts") or ["*"]
+    for k in ("vip_senders", "keywords", "mute_senders"):
+        cfg["focus"][k] = _clean_list(cfg["focus"][k], f"focus.{k}")
+    s = cfg["summarizer"]
+    if s["mode"] not in ("builtin", "agent"):
+        raise DigestError("summarizer.mode 只能是 builtin 或 agent")
+    if s["agent"] not in AGENTS:
+        raise DigestError(f"summarizer.agent 只能是 {' / '.join(AGENTS)}")
+    if not 30 <= s["timeout"] <= 900:
+        raise DigestError("summarizer.timeout 要在 30–900 秒之间")
+    if s["mode"] == "agent" and s["agent"] == "custom" and not s["command"].strip():
+        raise DigestError("自定义命令不能为空")
+    daily = cfg["triggers"]["daily"]
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", daily["time"]):
+        raise DigestError("每日时间要写成 09:00 这种格式")
+    days = daily["weekdays"]
+    if not days or any(isinstance(d, bool) or not isinstance(d, int) or not 1 <= d <= 7 for d in days):
+        raise DigestError("weekdays 要是 1–7 的数字（1=周一），至少选一天")
+    daily["weekdays"] = sorted(set(days))
+
+
+# ---------- 钥匙串 ----------
+
+def _quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def keychain_write(channel_id: str, payload: dict, label: str) -> None:
+    secret = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    label = label.replace("\n", " ").replace("\r", " ")
+    command = (f"add-generic-password -U -s {KEYCHAIN_SERVICE} -a {_quote(channel_id)} "
+               f"-l {_quote('Wicket 推送 ' + label)} -w {_quote(secret)}\n")
+    try:
+        proc = subprocess.run([SECURITY_BIN, "-i"], input=command, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise DigestError(f"写入钥匙串失败（{type(exc).__name__}）") from None
+    if proc.returncode != 0:
+        raise DigestError(f"写入钥匙串失败（退出码 {proc.returncode}）")
+
+
+def keychain_read(channel_id: str) -> dict:
+    try:
+        proc = subprocess.run([SECURITY_BIN, "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", channel_id, "-w"],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise DigestError(f"读取钥匙串失败（{type(exc).__name__}）") from None
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise DigestError("钥匙串里找不到这个渠道的地址，请删掉渠道后重新添加")
+    try:
+        data = json.loads(proc.stdout.strip())
+    except ValueError:
+        raise DigestError("钥匙串里这个渠道的数据坏了，请删掉渠道后重新添加") from None
+    return data if isinstance(data, dict) else {}
+
+
+def keychain_delete(channel_id: str) -> None:
+    try:
+        subprocess.run([SECURITY_BIN, "delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", channel_id],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+# ---------- 推送 ----------
+
+class PushFailed(DigestError):
+    def __init__(self, message: str, status: int = 0, code: int | None = None):
+        super().__init__(message)
+        self.status, self.code = status, code
+
+
+def http_post(url: str, body: dict, timeout: int = 10) -> tuple[int, bytes]:
+    """POST 一次，返回 (HTTP 状态, 响应体)。网络层失败抛 PushFailed(status=0)。"""
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method="POST",
+                                 headers={"Content-Type": "application/json; charset=utf-8",
+                                          "User-Agent": "Wicket"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context()) as resp:
+            return resp.status, resp.read(65536)
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read(4096) if exc.fp else b""
+    except (urllib.error.URLError, OSError, ssl.SSLError):
+        return 200, _curl_post(url, data, timeout)
+
+
+# 发送语义照搬 im-notify-kit（webkubor/im-notify-kit 的 send.ts）：
+# HTTP 200 不等于送达，机器人被移出群、关键词不匹配、签名错都是 200 + 业务码；
+# 只对「换个时间可能就好」的失败重试：网络异常、5xx、429、飞书频控 9499、企微超限 45009。
+RETRIES = 2
+RETRY_BASE = 0.5
+
+
+def _biz_code(kind: str, raw: bytes) -> tuple[int | None, str]:
+    try:
+        body = json.loads(raw.decode("utf-8", "replace") or "null")
+    except ValueError:
+        return None, ""
+    if not isinstance(body, dict):
+        return None, ""
+    if kind == "feishu":
+        code = body.get("code", body.get("StatusCode"))
+        msg = body.get("msg") or body.get("StatusMessage") or ""
+    else:
+        code, msg = body.get("errcode"), body.get("errmsg") or ""
+    return (code if isinstance(code, int) else None), str(msg)
+
+
+def _retryable(kind: str, status: int, code: int | None) -> bool:
+    return (status == 0 or status >= 500 or status == 429
+            or (kind == "feishu" and code == 9499) or (kind == "wecom" and code == 45009))
+
+
+def send_payload(kind: str, url: str, payload: dict) -> int:
+    """返回尝试次数；失败抛 PushFailed，错误里带平台给的原因。"""
+    last: PushFailed | None = None
+    for i in range(RETRIES + 1):
+        try:
+            status, raw = http_post(url, payload)
+        except PushFailed as exc:
+            status, raw, last = 0, b"", exc
+        else:
+            code, msg = _biz_code(kind, raw)
+            if 200 <= status < 300 and code in (None, 0):
+                return i + 1
+            who = "飞书" if kind == "feishu" else "企业微信"
+            last = (PushFailed(f"{who}拒收（{code}）：{msg or '未知原因'}", status, code) if code not in (None, 0)
+                    else PushFailed(f"{who}返回 HTTP {status}", status, code))
+        if i < RETRIES and _retryable(kind, last.status, last.code):
+            time.sleep(RETRY_BASE * 2 ** i)
+            continue
+        break
+    raise last
+
+
+def _curl_post(url: str, data: bytes, timeout: int) -> bytes:
+    """urllib 的 TLS 在部分系统 Python 上会断（实测 SSL EOF），退到 curl。
+    地址写进 600 权限的临时配置文件交给 curl -K，不进命令参数。"""
+    curl = shutil.which("curl") or "/usr/bin/curl"
+    with tempfile.TemporaryDirectory(prefix="wicket-push-") as tmp:
+        cfg = Path(tmp) / "curl.cfg"
+        body = Path(tmp) / "body.json"
+        body.write_bytes(data)
+        _write_private(cfg, f'url = {_quote(url)}\nrequest = "POST"\n'
+                            f'header = "Content-Type: application/json; charset=utf-8"\n'
+                            f'data-binary = {_quote("@" + str(body))}\n')
+        try:
+            proc = subprocess.run([curl, "-sS", "--max-time", str(timeout), "-K", str(cfg)],
+                                  capture_output=True, timeout=timeout + 5)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise PushFailed(f"网络不通（{type(exc).__name__}）") from None
+    if proc.returncode != 0:
+        raise PushFailed(f"网络不通（curl {proc.returncode}）")
+    return proc.stdout
+
+
+def feishu_markdown(md: str) -> str:
+    """飞书卡片的 markdown 不认 # 标题，换成加粗。"""
+    return re.sub(r"^#{1,6}\s*(.+)$", r"**\1**", md, flags=re.M)
+
+
+def build_feishu(title: str, md: str, secret: str | None) -> dict:
+    body: dict[str, Any] = {
+        "msg_type": "interactive",
+        "card": {
+            "config": {"wide_screen_mode": True},
+            "header": {"title": {"tag": "plain_text", "content": title[:100]}, "template": "blue"},
+            "elements": [{"tag": "markdown", "content": feishu_markdown(md)[:28000]},
+                         {"tag": "note", "elements": [{"tag": "plain_text", "content": "来自 Wicket 邮件日报"}]}],
+        },
+    }
+    if secret:
+        ts = str(int(time.time()))
+        string_to_sign = f"{ts}\n{secret}".encode("utf-8")
+        body["timestamp"] = ts
+        body["sign"] = base64.b64encode(hmac.new(string_to_sign, b"", hashlib.sha256).digest()).decode()
+    return body
+
+
+def _cut_bytes(text: str, limit: int) -> str:
+    raw = text.encode("utf-8")
+    if len(raw) <= limit:
+        return text
+    return raw[:limit].decode("utf-8", "ignore").rstrip() + "\n\n…（太长已截断，完整版在 Wicket 里看）"
+
+
+def build_wecom(title: str, md: str) -> dict:
+    return {"msgtype": "markdown", "markdown": {"content": _cut_bytes(f"### {title}\n{md}", WECOM_LIMIT)}}
+
+
+def push_one(channel: dict, title: str, md: str) -> str:
+    cred = keychain_read(channel["id"])
+    url = str(cred.get("url") or "")
+    if not URL_RULES[channel["type"]].match(url):
+        raise DigestError("渠道地址不对，请删掉后重新添加")
+    if channel["type"] == "feishu":
+        attempts = send_payload("feishu", url, build_feishu(title, md, cred.get("secret") or None))
+    else:
+        attempts = send_payload("wecom", url, build_wecom(title, md))
+    return f"重试 {attempts - 1} 次后送达" if attempts > 1 else ""
+
+
+def push_all(cfg: dict, title: str, md: str) -> list[dict]:
+    out = []
+    for ch in cfg["channels"]:
+        if not ch.get("enabled", True):
+            continue
+        try:
+            detail = push_one(ch, title, md)
+            out.append({"channel": ch["id"], "name": ch.get("name", ""), "ok": True, "detail": detail})
+        except DigestError as exc:
+            out.append({"channel": ch["id"], "name": ch.get("name", ""), "ok": False, "detail": str(exc)})
+    return out
+
+
+def push_decision(cfg: dict, trigger: str, no_push: bool = False) -> str:
+    """返回空串 = 推；否则是不推的原因。"""
+    if no_push:
+        return "这次选了不推送"
+    if not cfg["push"]["enabled"]:
+        return "推送总开关没开"
+    t = cfg["triggers"].get(trigger)
+    if t is not None and not t.get("push", True):
+        return "这个触发设置了不推送"
+    if not any(c.get("enabled", True) for c in cfg["channels"]):
+        return "没有启用的推送渠道"
+    return ""
+
+
+# ---------- 取邮件、整理材料 ----------
+
+def fetch_rows(account: str | None, limit: int) -> list[dict]:
+    args = [sys.executable, str(WICKET), "list", "--json", "--limit", str(limit)]
+    if account:
+        args += ["--account", account]
+    env = {**os.environ, "WICKET_CHANNELS": "imap,agently"}
+    try:
+        proc = subprocess.run(args, capture_output=True, text=True, env=env, timeout=WICKET_TIMEOUT, check=False)
+    except subprocess.TimeoutExpired:
+        raise DigestError(f"取邮件超时（{WICKET_TIMEOUT} 秒）") from None
+    if proc.returncode != 0:
+        lines = [ln for ln in proc.stderr.strip().splitlines() if ln.strip()]
+        raise DigestError((lines[-1] if lines else "取邮件失败").removeprefix("错误: "))
+    try:
+        rows = json.loads(proc.stdout)
+    except ValueError:
+        raise DigestError("取邮件的输出不是 JSON") from None
+    return rows if isinstance(rows, list) else []
+
+
+def _parse_date(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.astimezone()
+
+
+def _hit(text: str, words: list[str]) -> list[str]:
+    low = text.lower()
+    return [w for w in words if w.lower() in low]
+
+
+def classify(row: dict, focus: dict) -> dict:
+    sender = str(row.get("sender") or "")
+    subject = str(row.get("subject") or "")
+    body = re.sub(r"\s+", " ", str(row.get("body") or "")).strip()
+    item = {"account": row.get("account", ""), "uid": str(row.get("uid") or ""), "sender": sender,
+            "subject": subject, "date": row.get("date", ""), "snippet": body[:200], "focus": [], "kind": "normal",
+            "to": str(row.get("to") or ""), "alias": str(row.get("alias") or "")}
+    if CODE_RE.search(subject) or CODE_RE.search(body[:120]):
+        item.update(subject="", snippet="", kind="code")
+        return item
+    hits = [f"重要发件人 {v}" for v in _hit(sender, focus["vip_senders"])]
+    hits += _hit(subject, focus["keywords"])
+    if hits:
+        item.update(focus=hits, kind="focus")
+    return item
+
+
+def collect(cfg: dict, hours: int | None = None, account: str | None = None) -> dict:
+    hours = hours or cfg["window_hours"]
+    since = now() - timedelta(hours=hours)
+    focus = cfg["focus"]
+    targets = [account] if account else ([None] if "*" in cfg["accounts"] else cfg["accounts"])
+    messages, errors, muted = [], [], 0
+    for acc in targets:
+        try:
+            rows = fetch_rows(acc, cfg["per_account"])
+        except DigestError as exc:
+            errors.append({"account": acc or "*", "error": str(exc)})
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            if row.get("error"):
+                errors.append({"account": row.get("account", ""), "error": str(row["error"])})
+                continue
+            dt = _parse_date(row.get("date"))
+            if dt is None or dt < since:
+                continue
+            if _hit(str(row.get("sender") or ""), focus["mute_senders"]):
+                muted += 1
+                continue
+            messages.append(classify(row, focus))
+    messages.sort(key=lambda m: m["date"], reverse=True)
+    return {"window_hours": hours, "generated_at": now().isoformat(timespec="seconds"), "focus": focus,
+            "messages": messages, "errors": errors, "muted": muted}
+
+
+# ---------- 内置总结 ----------
+
+def sender_name(sender: str) -> str:
+    name, addr = parseaddr(sender)
+    name = name.strip().strip('"')
+    if name:
+        return name[:30]
+    return (addr or sender).split("@")[0][:30] or "未知发件人"
+
+
+def _short(text: str, n: int = 50) -> str:
+    text = re.sub(r"\s+", " ", text).strip()
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def _acct(acc: str) -> str:
+    return acc.split("@")[0] if "@" in acc else acc
+
+
+def title_for(dt: datetime) -> str:
+    return f"邮件日报 · {dt.month}月{dt.day}日 周{WEEKDAY[dt.weekday()]}"
+
+
+def stats_for(material: dict) -> dict:
+    msgs = material["messages"]
+    return {"total": len(msgs), "focus": sum(m["kind"] == "focus" for m in msgs),
+            "codes": sum(m["kind"] == "code" for m in msgs),
+            "accounts": len({m["account"] for m in msgs}), "muted": material.get("muted", 0)}
+
+
+def builtin_summary(material: dict) -> str:
+    msgs = material["messages"]
+    hours = material["window_hours"]
+    if not msgs:
+        return f"过去 {hours} 小时没有新邮件。"
+    multi = len({m["account"] for m in msgs}) > 1
+    where = (lambda m: f"（{_acct(m['account'])}）") if multi else (lambda m: "")
+    parts = []
+
+    focus = [m for m in msgs if m["kind"] == "focus"]
+    if focus:
+        lines = [f"- **{sender_name(m['sender'])}**：{_short(m['subject'] or '（无主题）')}{where(m)}"
+                 for m in focus[:10]]
+        if len(focus) > 10:
+            lines.append(f"- 还有 {len(focus) - 10} 封")
+        parts.append(f"**重点（{len(focus)}）**\n" + "\n".join(lines))
+
+    replies = [m for m in msgs if m["kind"] == "normal" and REPLY_RE.match(m["subject"])
+               and not NOREPLY_RE.search(m["sender"])]
+    if replies:
+        lines = [f"- **{sender_name(m['sender'])}**：{_short(REPLY_RE.sub('', m['subject']) or '（无主题）')}{where(m)}"
+                 for m in replies[:8]]
+        parts.append(f"**可能在等你回复（{len(replies)}）**\n" + "\n".join(lines))
+
+    rest = [m for m in msgs if m["kind"] == "normal" and m not in replies]
+    if rest:
+        groups: dict[str, list[dict]] = {}
+        for m in rest:
+            groups.setdefault(sender_name(m["sender"]), []).append(m)
+        ranked = sorted(groups.items(), key=lambda kv: (len(kv[1]), kv[1][0]["date"]), reverse=True)
+        lines = []
+        for name, items in ranked[:8]:
+            latest = _short(items[0]["subject"] or "（无主题）", 40)
+            lines.append(f"- **{name}** {len(items)} 封：{latest}" if len(items) > 1 else f"- **{name}**：{latest}")
+        if len(ranked) > 8:
+            lines.append(f"- 其他 {len(ranked) - 8} 个发件人 {sum(len(v) for _, v in ranked[8:])} 封")
+        parts.append("**其余摘要**\n" + "\n".join(lines))
+
+    s = stats_for(material)
+    stat = f"**统计**：共 {s['total']} 封，重点 {s['focus']} 封"
+    if s["codes"]:
+        stat += f"，验证码 {s['codes']} 封（内容已略去）"
+    stat += f"，涉及 {s['accounts']} 个邮箱"
+    if s["muted"]:
+        stat += f"，屏蔽 {s['muted']} 封"
+    parts.append(stat)
+    if material.get("errors"):
+        parts.append("⚠️ " + "；".join(f"{_acct(e['account'])} 没取到：{_short(e['error'], 40)}"
+                                       for e in material["errors"][:3]))
+    return "\n\n".join(parts)
+
+
+# ---------- skill ----------
+
+def default_skill_path() -> Path | None:
+    for p in (HERE / "digest-skill.md", HERE.parent / "skills" / "mail-digest" / "SKILL.md"):
+        if p.exists():
+            return p
+    return None
+
+
+def load_skill() -> tuple[str, str, str]:
+    """(来源, 正文, 路径)"""
+    custom = custom_skill_path()
+    if custom.exists():
+        return "custom", custom.read_text(encoding="utf-8"), str(custom)
+    p = default_skill_path()
+    if p is None:
+        return "default", "把下面的邮件材料总结成中文日报：重点先行，同类合并，不写验证码和链接，只输出正文。", ""
+    return "default", p.read_text(encoding="utf-8"), str(p)
+
+
+# ---------- Agent 总结 ----------
+
+def find_bin(name: str) -> str | None:
+    found = shutil.which(name)
+    if found:
+        return found
+    for d in BIN_DIRS:
+        p = Path(d).expanduser() / name
+        if p.exists() and os.access(p, os.X_OK):
+            return str(p)
+    return None
+
+
+def child_env() -> dict:
+    extra = [str(Path(d).expanduser()) for d in BIN_DIRS]
+    path = os.environ.get("PATH", "/usr/bin:/bin")
+    # 从别的 Agent 会话里启动时会继承它的会话变量（实测 claude -p 因此认错模型），去掉，按全新调用跑
+    env = {k: v for k, v in os.environ.items() if not (k == "CLAUDECODE" or k.startswith("CLAUDE_CODE_"))}
+    return {**env, "PATH": ":".join([*extra, path])}
+
+
+def agent_prompt(material: dict) -> str:
+    _, skill, _ = load_skill()
+    slim = {k: material[k] for k in ("window_hours", "generated_at", "messages", "errors")}
+    return (f"{skill}\n\n---\n\n你现在是「被 Wicket 直接调用」的情况：材料就在下面，不要调用任何工具，"
+            f"只输出日报正文。\n\n## 邮件材料\n\n```json\n{json.dumps(slim, ensure_ascii=False)}\n```\n")
+
+
+def _strip_fence(text: str) -> str:
+    text = text.strip()
+    m = re.fullmatch(r"```(?:markdown|md)?\s*\n(.*)\n```", text, re.S)
+    return (m.group(1) if m else text).strip()
+
+
+def agent_summary(cfg: dict, material: dict) -> str:
+    s = cfg["summarizer"]
+    timeout = s["timeout"]
+    prompt = agent_prompt(material)
+    workdir = data_dir()
+    workdir.mkdir(parents=True, exist_ok=True)
+    out_file = None
+    if s["agent"] == "custom":
+        cmd = ["/bin/sh", "-c", s["command"]]
+    else:
+        binary = find_bin(AGENTS[s["agent"]]["bin"])
+        if not binary:
+            raise DigestError(f"没找到 {AGENTS[s['agent']]['label']} 的命令行")
+        if s["agent"] == "claude-code":
+            cmd = [binary, "-p", "--output-format", "text", "--tools", "", "--strict-mcp-config",
+                   "--no-session-persistence"]
+        else:
+            fd, out_file = tempfile.mkstemp(prefix="wicket-digest-", suffix=".md")
+            os.close(fd)
+            cmd = [binary, "exec", "--skip-git-repo-check", "--sandbox", "read-only", "--ephemeral",
+                   "-o", out_file, "-"]
+    try:
+        proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout,
+                              cwd=str(workdir), env=child_env(), check=False)
+        if proc.returncode != 0:
+            tail = [ln for ln in (proc.stderr or "").strip().splitlines() if ln.strip()]
+            raise DigestError(f"Agent 退出码 {proc.returncode}" + (f"：{_short(tail[-1], 80)}" if tail else ""))
+        text = Path(out_file).read_text(encoding="utf-8") if out_file else proc.stdout
+    except subprocess.TimeoutExpired:
+        raise DigestError(f"Agent 超过 {timeout} 秒没写完") from None
+    except OSError as exc:
+        raise DigestError(f"Agent 启动失败（{type(exc).__name__}）") from None
+    finally:
+        if out_file:
+            Path(out_file).unlink(missing_ok=True)
+    text = _strip_fence(text)
+    if not text:
+        raise DigestError("Agent 没有输出内容")
+    return text[:12000]
+
+
+def summarize(cfg: dict, material: dict) -> tuple[str, str, str]:
+    """(markdown, generated_by, note)"""
+    if cfg["summarizer"]["mode"] == "agent" and material["messages"]:
+        label = AGENTS[cfg["summarizer"]["agent"]]["label"]
+        try:
+            return agent_summary(cfg, material), cfg["summarizer"]["agent"], ""
+        except DigestError as exc:
+            return builtin_summary(material), "builtin", f"{label} 没总结成（{exc}），改用内置规则"
+    return builtin_summary(material), "builtin", ""
+
+
+def make_digest(cfg: dict, hours: int | None = None) -> dict:
+    material = collect(cfg, hours)
+    md, by, note = summarize(cfg, material)
+    at = now()
+    return {"title": title_for(at), "markdown": md, "generated_by": by,
+            "generated_at": at.isoformat(timespec="seconds"), "window_hours": material["window_hours"],
+            "stats": stats_for(material), "note": note}
+
+
+# ---------- 存档 ----------
+
+def history_path() -> Path:
+    return data_dir() / "history.jsonl"
+
+
+def save_report(digest: dict) -> str:
+    # 每次一份文件，同一天出几次也都留着，历史里点哪条看哪条
+    at = digest["generated_at"]
+    rel = f"reports/{at[:10]}-{re.sub(r'[^0-9]', '', at[11:19])}.md"
+    _write_private(data_dir() / rel, f"# {digest['title']}\n\n{digest['markdown']}\n")
+    return rel
+
+
+def append_history(entry: dict) -> None:
+    path = history_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    lines = [*lines[-499:], json.dumps(entry, ensure_ascii=False)]
+    _write_private(path, "\n".join(lines) + "\n")
+
+
+def read_history(limit: int = 20) -> list[dict]:
+    path = history_path()
+    if not path.exists():
+        return []
+    out = []
+    for line in reversed(path.read_text(encoding="utf-8").splitlines()):
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+        if len(out) >= limit:
+            break
+    return out
+
+
+def deliver(cfg: dict, digest: dict, trigger: str, no_push: bool = False, save: bool = True) -> dict:
+    skipped = push_decision(cfg, trigger, no_push)
+    pushed = [] if skipped else push_all(cfg, digest["title"], digest["markdown"])
+    entry = {"at": digest["generated_at"], "trigger": trigger, "title": digest["title"],
+             "generated_by": digest["generated_by"], "note": digest.get("note", ""), "stats": digest["stats"],
+             "pushed": pushed}
+    if save:
+        entry["file"] = save_report(digest)
+    append_history(entry)
+    return {"ok": True, "digest": digest, "pushed": pushed, "push_skipped": skipped}
+
+
+# ---------- launchd ----------
+
+def plist_path() -> Path:
+    if os.environ.get("WICKET_DIGEST_NO_LAUNCHD"):
+        return data_dir() / f"{LAUNCHD_LABEL}.plist"
+    return Path.home() / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
+
+
+def wicket_entry() -> str:
+    link = Path.home() / ".local" / "bin" / "wicket"
+    if link.exists():
+        return str(link.resolve())
+    return str(WICKET)
+
+
+def _launchctl(*args: str) -> int:
+    if os.environ.get("WICKET_DIGEST_NO_LAUNCHD"):
+        return 0
+    try:
+        return subprocess.run(["/bin/launchctl", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=30).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        return 1
+
+
+def schedule_status() -> dict:
+    p = plist_path()
+    loaded = False
+    if p.exists() and not os.environ.get("WICKET_DIGEST_NO_LAUNCHD"):
+        loaded = _launchctl("print", f"gui/{os.getuid()}/{LAUNCHD_LABEL}") == 0
+    elif p.exists():
+        loaded = True
+    return {"installed": p.exists(), "loaded": loaded, "plist": str(p).replace(str(Path.home()), "~", 1)}
+
+
+def schedule(on: bool) -> dict:
+    p = plist_path()
+    domain = f"gui/{os.getuid()}"
+    _launchctl("bootout", f"{domain}/{LAUNCHD_LABEL}")
+    if not on:
+        p.unlink(missing_ok=True)
+        return schedule_status()
+    log = data_dir() / "tick.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    plist = {
+        "Label": LAUNCHD_LABEL,
+        "ProgramArguments": ["/usr/bin/python3", wicket_entry(), "digest", "tick", "--json"],
+        "StartInterval": TICK_SECONDS,
+        "RunAtLoad": True,
+        "ProcessType": "Background",
+        "LowPriorityIO": True,
+        "StandardOutPath": str(log),
+        "StandardErrorPath": str(log),
+        "EnvironmentVariables": {"PATH": child_env()["PATH"]},
+    }
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(plistlib.dumps(plist))
+    if _launchctl("bootstrap", domain, str(p)) != 0:
+        raise DigestError("后台任务没装上（launchctl bootstrap 失败）")
+    return schedule_status()
+
+
+# ---------- tick ----------
+
+def state_path() -> Path:
+    return data_dir() / "state.json"
+
+
+def daily_due(cfg: dict, state: dict, at: datetime) -> bool:
+    d = cfg["triggers"]["daily"]
+    if not d["enabled"] or at.isoweekday() not in d["weekdays"]:
+        return False
+    hh, mm = map(int, d["time"].split(":"))
+    if at < at.replace(hour=hh, minute=mm, second=0, microsecond=0):
+        return False
+    return state.get("last_daily") != at.date().isoformat()
+
+
+def check_new_mail(cfg: dict, state: dict) -> dict | None:
+    seen: dict[str, list[str]] = state.setdefault("seen", {})
+    material = collect(cfg, hours=48)
+    fresh = []
+    by_acc: dict[str, list[dict]] = {}
+    for m in material["messages"]:
+        by_acc.setdefault(m["account"], []).append(m)
+    for acc, msgs in by_acc.items():
+        known = seen.get(acc)
+        uids = [m["uid"] for m in msgs if m["uid"]]
+        if known is None:  # 第一次看到这个账号：只记下，不提醒
+            seen[acc] = uids[:300]
+            continue
+        new = [m for m in msgs if m["uid"] and m["uid"] not in known]
+        fresh += [m for m in new if m["kind"] == "focus"]
+        seen[acc] = list(dict.fromkeys([*uids, *known]))[:300]
+    if not fresh:
+        return None
+    lines = [f"- **{sender_name(m['sender'])}**：{_short(m['subject'] or '（无主题）')}（{_acct(m['account'])}）"
+             f" · {'、'.join(m['focus'][:2])}" for m in fresh[:10]]
+    at = now()
+    return {"title": f"重点新邮件 · {len(fresh)} 封", "markdown": "\n".join(lines), "generated_by": "builtin",
+            "generated_at": at.isoformat(timespec="seconds"), "window_hours": 0,
+            "stats": {"total": len(fresh), "focus": len(fresh), "codes": 0,
+                      "accounts": len({m["account"] for m in fresh}), "muted": 0}, "note": ""}
+
+
+def tick() -> dict:
+    with locked():
+        cfg = load_config()
+        state = _read_json(state_path(), {})
+        state = state if isinstance(state, dict) else {}
+        at = now()
+        done = []
+        if daily_due(cfg, state, at):
+            state["last_daily"] = at.date().isoformat()
+            _write_private(state_path(), json.dumps(state, ensure_ascii=False))
+            r = deliver(cfg, make_digest(cfg), "daily")
+            done.append({"trigger": "daily", "pushed": r["pushed"], "push_skipped": r["push_skipped"]})
+        if cfg["triggers"]["new_mail"]["enabled"]:
+            alert = check_new_mail(cfg, state)
+            if alert:
+                r = deliver(cfg, alert, "new_mail", save=False)
+                done.append({"trigger": "new_mail", "pushed": r["pushed"], "push_skipped": r["push_skipped"]})
+        state["last_tick"] = at.isoformat(timespec="seconds")
+        _write_private(state_path(), json.dumps(state, ensure_ascii=False))
+    _trim_log()
+    return {"ok": True, "at": state["last_tick"], "done": done}
+
+
+def _trim_log() -> None:
+    log = data_dir() / "tick.log"
+    try:
+        if log.exists() and log.stat().st_size > 512 * 1024:
+            log.write_text(log.read_text(encoding="utf-8", errors="replace")[-128 * 1024:], encoding="utf-8")
+    except OSError:
+        pass
+
+
+# ---------- 命令 ----------
+
+def read_stdin(limit: int = MAX_STDIN) -> str:
+    data = sys.stdin.read(limit + 1)
+    if len(data) > limit:
+        raise DigestError("输入太长")
+    return data
+
+
+def read_cred(required: bool) -> dict | None:
+    raw = read_stdin().strip()
+    if not raw:
+        if required:
+            raise DigestError("要从标准输入给 {\"url\": \"...\"}")
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise DigestError("标准输入要是 JSON：{\"url\": \"...\", \"secret\": \"...\"}") from None
+    if not isinstance(data, dict):
+        raise DigestError("标准输入要是 JSON 对象")
+    return {"url": str(data.get("url") or "").strip(), "secret": str(data.get("secret") or "").strip()}
+
+
+def _check_url(kind: str, url: str) -> None:
+    if not URL_RULES[kind].match(url):
+        raise DigestError(URL_HINT[kind])
+
+
+def find_channel(cfg: dict, cid: str) -> dict:
+    for ch in cfg["channels"]:
+        if ch["id"] == cid:
+            return ch
+    raise DigestError(f"没有这个渠道：{cid}")
+
+
+def public_config(cfg: dict) -> dict:
+    return copy.deepcopy(cfg)
+
+
+def cmd_config(args) -> Any:
+    cfg = load_config()
+    source, _, path = load_skill()
+    hist = read_history(1)
+    return {"config": public_config(cfg), "schedule": schedule_status(),
+            "skill": {"source": source, "path": path, "custom_path": str(custom_skill_path())},
+            "agents": [{"id": k, "label": v["label"], "available": v["bin"] is None or bool(find_bin(v["bin"]))}
+                       for k, v in AGENTS.items()],
+            "last_run": hist[0] if hist else None}
+
+
+def cmd_set(args) -> Any:
+    raw = read_stdin().strip()
+    try:
+        patch = json.loads(raw or "{}")
+    except ValueError:
+        raise DigestError("标准输入要是 JSON") from None
+    with locked():
+        cfg = load_config()
+        merge_patch(cfg, patch)
+        save_config(cfg)
+    return {"ok": True, "config": public_config(cfg)}
+
+
+def cmd_channel_add(args) -> Any:
+    cred = read_cred(True)
+    _check_url(args.type, cred["url"])
+    name = (args.name or CHANNEL_TYPES[args.type] + "群").strip()[:40]
+    with locked():
+        cfg = load_config()
+        if len(cfg["channels"]) >= 20:
+            raise DigestError("最多 20 个渠道")
+        cid = "c_" + secrets.token_hex(4)
+        while any(c["id"] == cid for c in cfg["channels"]):
+            cid = "c_" + secrets.token_hex(4)
+        payload = {"url": cred["url"]}
+        if args.type == "feishu" and cred["secret"]:
+            payload["secret"] = cred["secret"]
+        keychain_write(cid, payload, name)
+        ch = {"id": cid, "type": args.type, "name": name, "enabled": True, "signed": "secret" in payload,
+              "added": now().isoformat(timespec="seconds")}
+        cfg["channels"].append(ch)
+        save_config(cfg)
+    return {"ok": True, "channel": ch}
+
+
+def cmd_channel_update(args) -> Any:
+    cred = read_cred(False)
+    with locked():
+        cfg = load_config()
+        ch = find_channel(cfg, args.id)
+        if args.name is not None:
+            if not args.name.strip():
+                raise DigestError("渠道名不能为空")
+            ch["name"] = args.name.strip()[:40]
+        if args.enabled is not None:
+            ch["enabled"] = args.enabled == "true"
+        if cred:
+            old = keychain_read(ch["id"])
+            url = cred["url"] or str(old.get("url") or "")
+            _check_url(ch["type"], url)
+            payload = {"url": url}
+            secret = cred["secret"] if cred["secret"] else old.get("secret")
+            if ch["type"] == "feishu" and secret:
+                payload["secret"] = secret
+            keychain_write(ch["id"], payload, ch["name"])
+            ch["signed"] = "secret" in payload
+        save_config(cfg)
+    return {"ok": True, "channel": ch}
+
+
+def cmd_channel_remove(args) -> Any:
+    with locked():
+        cfg = load_config()
+        ch = find_channel(cfg, args.id)
+        keychain_delete(ch["id"])
+        cfg["channels"].remove(ch)
+        save_config(cfg)
+    return {"ok": True}
+
+
+def cmd_channel_test(args) -> Any:
+    cfg = load_config()
+    ch = find_channel(cfg, args.id)
+    at = now()
+    md = (f"这是一条测试消息：Wicket 能往「{ch['name']}」推送邮件日报了。\n\n"
+          f"**发送时间**：{at.strftime('%Y-%m-%d %H:%M')}")
+    push_one(ch, "Wicket 推送测试", md)
+    return {"ok": True, "channel": ch["id"], "detail": "已送达"}
+
+
+def cmd_preview(args) -> Any:
+    return {"digest": make_digest(load_config(), args.hours)}
+
+
+def cmd_run(args) -> Any:
+    cfg = load_config()
+    digest = make_digest(cfg, args.hours)
+    with locked():
+        return deliver(cfg, digest, args.trigger, no_push=args.no_push)
+
+
+def cmd_history(args) -> Any:
+    return read_history(max(1, min(200, args.limit)))
+
+
+def cmd_report(args) -> Any:
+    rel = args.file.strip()
+    base = (data_dir() / "reports").resolve()
+    path = (data_dir() / rel).resolve()
+    if not re.fullmatch(r"reports/[\w.-]+\.md", rel) or path.parent != base:
+        raise DigestError(f"不是日报文件：{rel}")
+    if not path.exists():
+        raise DigestError("这份日报的文件已经不在了")
+    text = path.read_text(encoding="utf-8")
+    title, _, body = text.partition("\n")
+    if not title.startswith("# "):
+        return {"file": rel, "title": "", "markdown": text.strip()}
+    return {"file": rel, "title": title[2:].strip(), "markdown": body.strip()}
+
+
+def cmd_skill(args) -> Any:
+    source, text, path = load_skill()
+    return {"source": source, "markdown": text, "path": path}
+
+
+def cmd_skill_set(args) -> Any:
+    text = read_stdin(MAX_SKILL).strip()
+    if not text:
+        raise DigestError("skill 正文不能为空；要恢复默认用 skill-reset")
+    _write_private(custom_skill_path(), text + "\n")
+    return {"ok": True, "source": "custom"}
+
+
+def cmd_skill_reset(args) -> Any:
+    custom_skill_path().unlink(missing_ok=True)
+    return {"ok": True, "source": "default"}
+
+
+def cmd_schedule(args) -> Any:
+    return {"ok": True, "schedule": schedule(args.on)}
+
+
+def cmd_tick(args) -> Any:
+    return tick()
+
+
+def cmd_material(args) -> Any:
+    return collect(load_config(), args.hours, args.account)
+
+
+def cmd_submit(args) -> Any:
+    md = _strip_fence(read_stdin())
+    if not md:
+        raise DigestError("日报正文不能为空")
+    cfg = load_config()
+    if not cfg["triggers"]["agent_submit"]["enabled"]:
+        raise DigestError("用户关掉了「接收 Agent 交来的日报」")
+    at = now()
+    agent = re.sub(r"[^\w.-]", "", args.agent)[:40] or "agent"
+    digest = {"title": (args.title or title_for(at)).strip()[:100], "markdown": md[:12000],
+              "generated_by": agent, "generated_at": at.isoformat(timespec="seconds"), "window_hours": 0,
+              "stats": {"total": 0, "focus": 0, "codes": 0, "accounts": 0, "muted": 0}, "note": ""}
+    with locked():
+        return deliver(cfg, digest, "agent_submit")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="wicket digest", description="邮件日报与飞书 / 企业微信推送")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def add(name, help_):
+        sp = sub.add_parser(name, help=help_)
+        sp.add_argument("--json", action="store_true", help="JSON 输出（默认也是 JSON）")
+        return sp
+
+    add("config", "查看配置、后台任务和总结 skill 状态")
+    add("set", "改配置：stdin 给要改的部分（JSON）")
+    sp = add("channel-add", "加推送渠道：stdin 给 {\"url\",\"secret\"}")
+    sp.add_argument("--type", required=True, choices=list(CHANNEL_TYPES))
+    sp.add_argument("--name")
+    sp = add("channel-update", "改渠道名称 / 开关；stdin 可给新的 {\"url\",\"secret\"}")
+    sp.add_argument("--id", required=True)
+    sp.add_argument("--name")
+    sp.add_argument("--enabled", choices=["true", "false"])
+    add("channel-remove", "删渠道").add_argument("--id", required=True)
+    add("channel-test", "给渠道推一条测试消息").add_argument("--id", required=True)
+    add("preview", "生成日报，不推送不存档").add_argument("--hours", type=int)
+    sp = add("run", "生成日报、存档，按设置推送")
+    sp.add_argument("--hours", type=int)
+    sp.add_argument("--trigger", default="manual", choices=["manual", "daily"])
+    sp.add_argument("--no-push", action="store_true")
+    add("history", "最近的日报和推送记录").add_argument("--limit", type=int, default=20)
+    add("report", "读一份存档的日报正文").add_argument("--file", required=True, help="history 里的 file，如 reports/2026-12-08-090000.md")
+    add("skill", "当前生效的总结 skill")
+    add("skill-set", "stdin 给新的总结 skill（Markdown）")
+    add("skill-reset", "恢复默认总结 skill")
+    sp = add("schedule", "装 / 卸后台定时任务")
+    g = sp.add_mutually_exclusive_group(required=True)
+    g.add_argument("--on", dest="on", action="store_true")
+    g.add_argument("--off", dest="on", action="store_false")
+    add("tick", "后台任务入口：到点出日报、检查重点新邮件")
+    sp = add("material", "Agent 总结用的材料")
+    sp.add_argument("--hours", type=int)
+    sp.add_argument("--account")
+    sp = add("submit", "Agent 交日报：stdin 给 Markdown")
+    sp.add_argument("--agent", required=True)
+    sp.add_argument("--title")
+    return p
+
+
+COMMANDS = {
+    "config": cmd_config, "set": cmd_set, "channel-add": cmd_channel_add, "channel-update": cmd_channel_update,
+    "channel-remove": cmd_channel_remove, "channel-test": cmd_channel_test, "preview": cmd_preview,
+    "run": cmd_run, "history": cmd_history, "report": cmd_report, "skill": cmd_skill, "skill-set": cmd_skill_set,
+    "skill-reset": cmd_skill_reset, "schedule": cmd_schedule, "tick": cmd_tick, "material": cmd_material,
+    "submit": cmd_submit,
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw = sys.argv[1:] if argv is None else argv
+    if raw and raw[0] == "digest":
+        raw = raw[1:]
+    args = build_parser().parse_args(raw)
+    if getattr(args, "hours", None) is not None and not 1 <= args.hours <= 168:
+        print("错误: --hours 要在 1–168 之间", file=sys.stderr)
+        return 2
+    try:
+        result = COMMANDS[args.cmd](args)
+    except DigestError as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

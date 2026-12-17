@@ -1,0 +1,18 @@
+name: Desktop
+# 桌面冒烟包（L2），走共享模板 https://github.com/webkubor/app-ci 。
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    uses: webkubor/app-ci/.github/workflows/tauri-bundle.yml@v1.1.0
+    with:
+      desktop-dir: desktop
+      package-manager: pnpm
+      pnpm-version: '12'
+      platforms: macos-arm64,windows-x64

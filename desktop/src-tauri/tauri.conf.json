@@ -1,0 +1,95 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Wicket",
+  "version": "0.14.1",
+  "identifier": "online.webkubor.wicket",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Wicket",
+        "create": false,
+        "backgroundThrottling": "disabled",
+        "width": 1240,
+        "height": 780,
+        "minWidth": 900,
+        "minHeight": 560,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "dragDropEnabled": false,
+        "trafficLightPosition": {
+          "x": 20,
+          "y": 24
+        },
+        "transparent": true,
+        "windowEffects": {
+          "effects": [
+            "sidebar"
+          ],
+          "state": "followsWindowActiveState"
+        }
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: https: http:; style-src 'self' 'unsafe-inline'; frame-src 'self' about: data:; connect-src 'self' ipc: http://ipc.localhost https://api.webkubor.online"
+    },
+    "macOSPrivateApi": true
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app"
+    ],
+    "category": "public.app-category.productivity",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
+    "createUpdaterArtifacts": true,
+    "resources": {
+      "../../scripts/wicket_library.py": "cli/wicket_library.py",
+      "../../scripts/wicket_downloads.py": "cli/wicket_downloads.py",
+      "../../scripts/wicket_attachments.py": "cli/wicket_attachments.py",
+      "../../scripts/wicket": "cli/wicket",
+      "../../scripts/wicket-gate": "cli/wicket-gate",
+      "../../scripts/wicket-totp": "cli/wicket-totp",
+      "../../scripts/wicket-migrate": "cli/wicket-migrate",
+      "../../scripts/wicket-digest": "cli/wicket-digest",
+      "../../scripts/wicket-alias": "cli/wicket-alias",
+      "../../scripts/wicket-contacts": "cli/wicket-contacts",
+      "../../scripts/sender-rules.json": "cli/sender-rules.json",
+      "../../scripts/wicket-testmail": "cli/wicket-testmail",
+      "../../scripts/test-inboxes.json": "cli/test-inboxes.json",
+      "../../scripts/wicket-feedback": "cli/wicket-feedback",
+      "../../skills/mail-digest/SKILL.md": "cli/digest-skill.md",
+      "../../site/skill.md": "cli/wicket-skill.md"
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "wicket"
+        ]
+      }
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIzMTM1ODAwQ0RFREREQTEKUldTaDNlM05BRmdUSThuelBkNE1oYW9DNnNqbHNUN2xxMks0b2JycFpIS1QzVnVIQkNQNmR5d3AK",
+      "endpoints": [
+        "https://pub-6ad33d2f5ccc440fb54a7e1ad325e127.r2.dev/latest.json"
+      ]
+    }
+  }
+}
