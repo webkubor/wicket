@@ -121,5 +121,21 @@
     const initial = tabs.find((t) => t.getAttribute("aria-selected") === "true") || tabs[0];
     requestAnimationFrame(() => place(initial));
     addEventListener("resize", () => place(tabs.find((t) => t.getAttribute("aria-selected") === "true")));
+    group.addEventListener("seg:refresh", () => requestAnimationFrame(() => place(tabs.find((t) => t.getAttribute("aria-selected") === "true"))));
   });
+
+  // ---------- 请我喝咖啡弹窗 ----------
+  const coffeeDlg = document.getElementById("coffee-dlg");
+  if (coffeeDlg && typeof coffeeDlg.showModal === "function") {
+    const openCoffee = () => {
+      if (!coffeeDlg.open) coffeeDlg.showModal();
+      coffeeDlg.querySelectorAll("[data-seg-group]").forEach((g) => g.dispatchEvent(new Event("seg:refresh")));
+    };
+    document.querySelectorAll("[data-coffee-open]").forEach((el) => {
+      el.addEventListener("click", (e) => { e.preventDefault(); openCoffee(); });
+    });
+    coffeeDlg.querySelector("[data-coffee-close]")?.addEventListener("click", () => coffeeDlg.close());
+    coffeeDlg.addEventListener("click", (e) => { if (e.target === coffeeDlg) coffeeDlg.close(); });
+    if (location.hash === "#coffee") requestAnimationFrame(openCoffee);
+  }
 })();

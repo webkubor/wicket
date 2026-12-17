@@ -126,6 +126,24 @@ wicket-tui                           # 终端界面
 
 欢迎提 issue 和 PR，怎么反馈、怎么提代码见 [CONTRIBUTING.md](CONTRIBUTING.md)。App 侧栏左下角也能直接去 GitHub 点 Star、开 issue。
 
+## 隐私与开源
+
+Wicket 创立之初就是为了保护隐私而设计的：邮箱密码和两步验证密钥只存本机 macOS 钥匙串，直连邮箱服务器，没有云端中转，不上报使用统计，也不做私有反馈接口。全部桌面端和命令行源码以 [MIT 协议](LICENSE) 公开在 GitHub，每一行都可以自己核查。
+
+- **提功能 / 报 Bug**：直接开 [GitHub Issue](https://github.com/webkubor/wicket/issues)
+- **支持项目**：觉得好用欢迎点个 Star，让更多在意隐私的人看到它、放心用
+
+<details>
+<summary>请作者喝杯咖啡（微信 / 支付宝）</summary>
+<br>
+<table>
+  <tr>
+    <td align="center"><img src="site/assets/sponsor/wechat.png" width="200" alt="微信赞赏码"><br><sub>微信扫一扫</sub></td>
+    <td align="center"><img src="site/assets/sponsor/alipay.png" width="200" alt="支付宝赞赏码"><br><sub>支付宝扫一扫</sub></td>
+  </tr>
+</table>
+</details>
+
 ## License
 
 [MIT](LICENSE)

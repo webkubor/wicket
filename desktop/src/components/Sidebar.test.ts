@@ -3,10 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp, nextTick } from "vue";
 
 vi.mock("../native", () => ({ popupMenu: async () => {} }));
+vi.mock("../api", () => ({ openExternal: vi.fn() }));
 
 import Sidebar from "./Sidebar.vue";
 import { L, setLang } from "../i18n";
-import type { TestAddress } from "../api";
+import { openExternal, type TestAddress } from "../api";
 import type { View } from "../types";
 
 setLang("zh");
@@ -93,5 +94,19 @@ describe("Sidebar test inboxes", () => {
     const addBtn = host.querySelector('button[aria-label="生成临时邮箱"]') as HTMLButtonElement;
     addBtn.click();
     expect(getTestMailClicked()).toBe(1);
+  });
+});
+
+describe("Sidebar open-source feedback & star", () => {
+  it("routes sidebar feedback directly to GitHub Issues and highlights MIT open source on Star", async () => {
+    const { host } = await mountSidebar([]);
+    const feedbackBtn = [...host.querySelectorAll("button.item")].find((b) => b.textContent?.includes("反馈问题")) as HTMLButtonElement;
+    expect(feedbackBtn).toBeTruthy();
+    feedbackBtn.click();
+    expect(openExternal).toHaveBeenCalledWith("https://github.com/webkubor/wicket/issues");
+
+    const starBtn = host.querySelector("button.star-link") as HTMLButtonElement;
+    expect(starBtn.dataset.tip).toContain("MIT 开源");
+    expect(starBtn.dataset.tip).toContain("隐私");
   });
 });

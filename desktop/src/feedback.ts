@@ -204,24 +204,7 @@ export async function submitReport(el: Element, shot: string | null): Promise<{ 
   if (!submitter) throw new Error(L("反馈通道还没准备好", "Feedback isn't ready yet"));
   const env = await submitter.env().catch(() => ({} as Env));
   const report = buildReport(el, env);
-  const res = await submitter.add(report, shot);
-  void fetch("https://api.webkubor.online/v1/feedback/submit", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Idempotency-Key": crypto.randomUUID(),
-    },
-    body: JSON.stringify({
-      project: "wicket",
-      kind: "bug",
-      app_version: String(env.app ?? "0.12.1"),
-      title: report.scene?.path || "Wicket 桌面端问题反馈",
-      body: (report.error || report.context || "一键问题反馈").slice(0, 3500),
-      images: shot ? [shot] : undefined,
-      page_url: "tauri://wicket.desktop",
-    }),
-  }).catch(() => {});
-  return res;
+  return submitter.add(report, shot);
 }
 
 // ---------- v-report：挂在报错元素上 ----------

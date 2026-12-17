@@ -4,6 +4,7 @@
   <ellipse cx="120" cy="246" rx="82" ry="8" fill="#111111" opacity=".08"/>
   <path d="M30 186Q8 170 10 132" fill="none" stroke="#111111" stroke-width="16" stroke-linecap="round"/>
   <path d="M30 186Q8 170 10 132" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+  <path d="M4 114l-8-6M12 102l-3-9M24 104l3-9" stroke="#ffffff" stroke-width="8" stroke-linecap="round" transform="translate(2 0)" opacity=".75"/>
   <path d="M4 114l-8-6M12 102l-3-9M24 104l3-9" stroke="#111111" stroke-width="4" stroke-linecap="round" transform="translate(2 0)"/>
   <g transform="translate(-8 20)">
     <path d="M128 44 C194 44 216 96 216 150 V216 H40 V150 C40 96 62 44 128 44 Z" fill="#ffffff" stroke="#111111" stroke-width="8" stroke-linejoin="round"/>

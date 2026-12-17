@@ -45,7 +45,7 @@ cd wicket/desktop && pnpm install && pnpm tauri build --bundles app
 - 验证码：列表直接显示并一键复制；「验证码」视图汇总各账号最近验证码邮件。
 - 身份验证器（0.6.0 新增）：TOTP 6 位动态码；扫码、粘贴/拖入二维码图片或手填密钥添加；支持 Google Authenticator 迁移二维码；快过期时提前显示下一个码。
 - 邮件日报（0.7.0 新增）：把最近一天的邮件总结成日报，可定时生成并推到飞书或企业微信群；重点新邮件可即时提醒；总结可用内置规则或交给本机 Agent，总结 skill 可改写；验证码邮件不进日报。
-- 凭据：邮箱密码、TOTP 密钥都存 macOS 钥匙串；配置文件只存引用（权限 600）；密码只经 stdin 传递。
+- 凭据与隐私：创立之初即为保护隐私而设计，MIT 开源全部桌面端与命令行代码，无云端中转、无使用统计上报、无私有反馈接口；邮箱密码、TOTP 密钥都存 macOS 钥匙串；配置文件只存引用（权限 600）；密码只经 stdin 传递。
 - Agent 授权（MCP）：`wicket mcp --agent <名字>`；先申请后读写，范围可限定账号、动作（read / mark / draft / send）、发件人或主题、时长；只有草稿权限时由用户确认发送，另有直接发信权限时创建草稿就会发出；每次调用写审计日志；MCP 不提供动态码。
 - 本机 Agent 探测：识别 Claude Code、Claude 桌面版、Codex、Cursor、Gemini CLI、Antigravity、opencode、Hermes、Goose、Kiro、Windsurf 的 MCP 配置，一键接入或断开（改配置前留备份）。
 - Agent Mail（agent.qq.com，0.8.0 新增）：经腾讯官方命令行 agently-cli 接入，作为一个邮箱账号；Wicket 不存它的凭据。
@@ -63,7 +63,8 @@ cd wicket/desktop && pnpm install && pnpm tauri build --bundles app
 - Website (English): https://wicket.webkubor.online/en/
 - 配套 Agent Skill: https://wicket.webkubor.online/skill.md
 - 一键 Agent 接入脚本: https://wicket.webkubor.online/install-agent.sh
-- 源码: https://github.com/webkubor/wicket
+- 源码（MIT 开源 / 点 Star）: https://github.com/webkubor/wicket
+- 功能建议与 Bug 反馈（GitHub Issues）: https://github.com/webkubor/wicket/issues
 - 下载: https://wicket.webkubor.online/#install
 - Agent 授权说明: https://github.com/webkubor/wicket/blob/main/docs/agent-gate.md
 - 身份验证器说明: https://github.com/webkubor/wicket/blob/main/docs/totp.md

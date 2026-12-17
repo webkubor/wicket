@@ -11,14 +11,3 @@ const app = createApp(App).directive("redact", vRedact).directive("report", vRep
 app.config.globalProperties.L = L;
 app.mount("#app");
 initSheen();
-
-void fetch("https://api.webkubor.online/v1/analytics/events", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({
-    project: "wicket",
-    event_id: crypto.randomUUID(),
-    event: "app_open",
-    properties: {},
-  }),
-}).catch(() => {});

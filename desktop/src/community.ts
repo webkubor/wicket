@@ -16,8 +16,8 @@ export interface CommunityLink {
 export function communityLinks(): CommunityLink[] {
   const base = `${SITE_URL}/${isEn.value ? "en/" : ""}`;
   return [
-    { id: "repo", label: L("在 GitHub 查看源码", "View source on GitHub"), sub: L("免费开源 · MIT 许可", "Free and open source · MIT"), url: REPO_URL },
-    { id: "issues", label: L("反馈问题", "Report an issue"), sub: L("公开反馈前请遮住邮箱和验证码", "Redact addresses and codes before posting publicly"), url: `${REPO_URL}/issues` },
+    { id: "repo", label: L("MIT 开源源码 · 去 GitHub 点 Star", "Open-source code (MIT) · Star on GitHub"), sub: L("代码公开可查，创立之初即为保护隐私而设计", "Auditable source code, built for privacy from day one"), url: REPO_URL },
+    { id: "issues", label: L("去 GitHub 提功能 / 报 Bug", "Feature requests & bugs on GitHub"), sub: L("直接在 GitHub Issues 提交，公开前请遮住邮箱和验证码", "Open directly on GitHub Issues · redact addresses and codes first"), url: `${REPO_URL}/issues` },
     { id: "contribute", label: L("贡献指南", "Contributing"), sub: L("了解如何参与开发", "Learn how to contribute"), url: `${REPO_URL}/blob/main/CONTRIBUTING.md` },
     { id: "site", label: L("打开官网", "Open the website"), sub: "wicket.webkubor.online", url: base },
     { id: "faq", label: L("常见问题与帮助", "FAQ & Help"), sub: L("查看安装、邮箱接入与常见问答", "Install, accounts, and FAQ"), url: `${base}#faq` },

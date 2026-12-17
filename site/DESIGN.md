@@ -121,6 +121,7 @@
 | 导航 | — | logo + Wicket；安装 / 问答；深浅色切换；GitHub；English。浮在影片上面、透明；黑场里是白字；放完片才加底色 |
 | 影片 | `#film` | 6 章，见 3.1；底部进度条；落版里有下载和 GitHub 按钮 |
 | 授权实拍 | `#gate` | 两张 App 真实截图（深浅色跟页面走）：Agent 申请时的审批框、「Agent 授权」页。影片第 4 章是画出来的，这里给实拍；截图由 `capture.mjs` 出 |
+| 开源与隐私 | `#open-source` | MIT 开源声明、为何为保护隐私而生（钥匙串 + 直连 IMAP + 无中转无埋点 + 源码可查）、GitHub Star 点赞与 Issues 反馈直达 |
 | 安装 | `#install` | 下载 App（含右键打开）/ 装完后接上 AI 快捷入口；「说句实话」：小门是规矩不是围墙、未公证、只有 Apple Silicon |
 | 接入 AI | `#agent` | 装完 App 后怎么让 AI 立刻能用：三种接入方式分段切换（发给 AI 一句话 / `install-agent.sh` 终端一键接入 / App 内点接入）、3 句可复制开场白、配套 `skill.md` 与按需展开的手动 MCP 配置 |
 | 问答 | `#faq` | 8 条，和 JSON-LD 的 FAQPage 逐字一致 |

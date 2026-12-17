@@ -122,6 +122,24 @@ Outlook, Hotmail and Exchange are currently unsupported. The prebuilt app is for
 
 Issues and PRs welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report bugs and send changes. The app's sidebar also links straight to GitHub to star the repo or open an issue.
 
+## Privacy & Open Source
+
+Wicket was designed from day one to protect your privacy: mail passwords and 2FA secrets stay in the macOS Keychain, mail connects directly over IMAP with no relay server, no telemetry, and no private feedback API. Both the desktop app and CLI are open source under the [MIT license](LICENSE) so anyone can audit every line.
+
+- **Feature requests & bugs**: open a [GitHub Issue](https://github.com/webkubor/wicket/issues)
+- **Support the project**: if Wicket helps you, a Star on GitHub helps more privacy-conscious people discover and trust it
+
+<details>
+<summary>Buy the author a coffee (WeChat Pay / Alipay)</summary>
+<br>
+<table>
+  <tr>
+    <td align="center"><img src="site/assets/sponsor/wechat.png" width="200" alt="WeChat Pay QR code"><br><sub>WeChat Pay</sub></td>
+    <td align="center"><img src="site/assets/sponsor/alipay.png" width="200" alt="Alipay QR code"><br><sub>Alipay</sub></td>
+  </tr>
+</table>
+</details>
+
 ## License
 
 [MIT](LICENSE)

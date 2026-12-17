@@ -108,6 +108,17 @@ describe("v-report 按钮", () => {
     expect(el.classList.contains("has-report")).toBe(true);
   });
 
+  it("只在本地留档，不调用远端反馈 API", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const add = vi.fn<Add>(async () => ({ id: "fb_local", screenshot: false }));
+    const { btn } = await mount({ add });
+    btn().click();
+    await tick(); await tick(); await tick();
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
   it("没截到图也照样提交，toast 说明没图", async () => {
     const add = vi.fn<Add>(async () => ({ id: "fb_2", screenshot: false }));
     const { m, btn } = await mount({ add, capture: async () => { throw new Error("no permission"); } });

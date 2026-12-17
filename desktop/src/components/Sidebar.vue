@@ -200,8 +200,8 @@ const isActive = (v: View) =>
           <span class="ico"><Icon name="at" /></span>
           <span class="name">{{ L("通讯录", "Contacts") }}</span>
         </button>
-        <!-- 反馈入口：不藏在底部的小星星里，直接开 GitHub 的「新建反馈」页 -->
-        <button class="item" :title="L('常见问题与帮助', 'FAQ & Help')" @click="openCommunity('faq')">
+        <!-- 反馈入口：不藏在底部的小星星里，直接开 GitHub Issues -->
+        <button class="item" :title="L('MIT 开源项目：去 GitHub 提功能或报 Bug', 'MIT open source: request features or report bugs on GitHub')" @click="openCommunity('issues')">
           <span class="ico"><Icon name="send" /></span>
           <span class="name">{{ L("反馈问题", "Send feedback") }}</span>
         </button>
@@ -334,7 +334,7 @@ const isActive = (v: View) =>
         <button v-else class="ver-link" :disabled="checkingUpdate" @click="emit('checkUpdate')">
           {{ checkingUpdate ? L("正在检查…", "Checking…") : L("检查更新", "Check for updates") }}
         </button>
-        <button class="star-link" :aria-label="L('开源项目与帮助', 'Open source and help')" :data-tip="L('Wicket 是开源的：点 Star、反馈问题、提 PR', 'Wicket is open source: star it, report issues, send PRs')" @click="openCommunityMenu" data-tip-end data-tip-up>
+        <button class="star-link" :aria-label="L('MIT 开源项目与帮助', 'MIT open source and help')" :data-tip="L('MIT 开源，为保护隐私而生 · 点 Star 支持、查源码、去 GitHub 提 Issue', 'MIT open source, built for privacy · Star, inspect code, or open an issue')" @click="openCommunityMenu" data-tip-end data-tip-up>
           <!-- 英文的「Check for updates」更长，这一行放不下再多一个词，只留星标 -->
           <Icon name="star" :size="12" /><span class="star-label">{{ L("Star", "") }}</span>
         </button>

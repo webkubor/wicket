@@ -123,10 +123,10 @@
     },
     {
       "@type": "Question",
-      "name": "Wicket 免费吗？在哪里看源码？",
+      "name": "Wicket 免费开源吗？为什么说它更保护隐私？",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Wicket 免费，采用 MIT 许可证开源。点击页面顶部的 GitHub 即可查看源码、构建说明和许可证。"
+        "text": "Wicket 免费，采用 MIT 许可证开源，桌面端和命令行源码全部公开在 GitHub。它创立之初就是为了保护隐私而设计的：密码和动态码存在本机 macOS 钥匙串，邮件直连邮箱服务器，不经过作者服务器，也不上报使用统计。因为开源，你可以直接核查代码放心使用；提功能或报 Bug 直接去 GitHub Issues 提交即可。"
       }
     },
     {
@@ -165,6 +165,7 @@
     <a class="brand" href="./" aria-label="Wicket 首页"><img src="assets/brand/logo.svg" width="30" height="30" alt="">Wicket</a>
     <nav class="nav-links" aria-label="页面导航">
       <a class="sec" href="#gate">Agent 授权</a>
+      <a class="sec" href="#open-source">开源与隐私</a>
       <a class="sec" href="#news">更新</a>
       <a class="sec" href="#install">安装</a>
       <a class="sec" href="#agent">接入 AI</a>
@@ -172,7 +173,7 @@
       <button class="icon-btn" type="button" data-scheme-toggle aria-label="切换深浅色">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
       </button>
-      <a class="gh" href="https://github.com/webkubor/wicket">GitHub</a>
+      <a class="gh" href="https://github.com/webkubor/wicket"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.46-1.11-1.46-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02a9.5 9.5 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></svg><span>GitHub</span><span class="gh-tag">MIT 开源</span></a>
       <a href="en/" hreflang="en" lang="en">EN</a>
     </nav>
   </div>
@@ -224,14 +225,14 @@
           <div class="cta">
             <a class="btn primary" href="https://pub-6ad33d2f5ccc440fb54a7e1ad325e127.r2.dev/v0.14.1/Wicket_0.14.1_aarch64.app.tar.gz">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
-              <span class="stack">下载 Mac 版<small>0.14.1 · Apple Silicon · 免费</small></span>
+              <span class="stack">下载 Mac 版<small>0.14.1 · Apple Silicon · MIT 开源</small></span>
             </a>
             <a class="btn" href="https://github.com/webkubor/wicket">
-              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.46-1.11-1.46-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02a9.5 9.5 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></svg>
-              GitHub 源码
+              <svg class="star-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.8l2.85 5.77 6.37.93-4.61 4.49 1.09 6.35L12 17.34l-5.7 3 1.09-6.35-4.61-4.49 6.37-.93L12 2.8z"/></svg>
+              GitHub 开源 · 点 Star
             </a>
           </div>
-          <p class="fine">macOS 11+ · 没有账号，没有服务器</p>
+          <p class="fine">macOS 11+ · MIT 开源可查，没有账号和服务器</p>
         </div>
       </li>
     </ol>
@@ -268,6 +269,34 @@
         <figcaption><b>批过的和待批的，都在「Agent 授权」页</b>每个 Agent 一行：能读哪个邮箱、什么范围、还剩多久。随时可以点「撤销」。</figcaption>
       </figure>
     </div>
+  </div>
+</section>
+
+<!-- ============ 开源与隐私 ============ -->
+<section class="sec-pad" id="open-source">
+  <div class="wrap">
+    <div class="sec-head center" data-reveal>
+      <span class="kicker">MIT 开源</span>
+      <h2>代码全部公开，隐私不用靠猜</h2>
+      <p>Wicket 创立之初就是为了保护隐私而设计的。桌面端和命令行源码全部开源在 GitHub，没有云端中转，也不收集使用数据——你不用轻信口头承诺，每一行都能自己验证。</p>
+    </div>
+    <ul class="oss-grid" data-reveal>
+      <li><b>为保护隐私而生</b>邮箱密码和动态码只存本机钥匙串，IMAP 直连邮箱，不经过作者服务器。</li>
+      <li><b>开源可查，放心使用</b>MIT 许可证，桌面端和命令行代码全在 GitHub。读了什么、发了什么请求，翻源码一眼就能确认。</li>
+      <li><b>提功能报 Bug，直接去 GitHub</b>不做私有反馈接口，也不悄悄上报日志。提功能或报 Bug 直接在 GitHub Issues 开单，公开透明。</li>
+    </ul>
+    <div class="oss-actions" data-reveal>
+      <a class="btn primary" href="https://github.com/webkubor/wicket">
+        <svg class="star-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.8l2.85 5.77 6.37.93-4.61 4.49 1.09 6.35L12 17.34l-5.7 3 1.09-6.35-4.61-4.49 6.37-.93L12 2.8z"/></svg>
+        去 GitHub 点个 Star
+      </a>
+      <a class="btn" href="https://github.com/webkubor/wicket/issues">去 GitHub 提功能 / 报 Bug</a>
+      <button class="btn" type="button" data-coffee-open>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg>
+        请我喝杯咖啡
+      </button>
+    </div>
+    <p class="oss-star-note" data-reveal>觉得好用就去 GitHub 点个 Star，让更多在意隐私的人看到它、放心用。</p>
   </div>
 </section>
 
@@ -446,8 +475,8 @@ args = ["mcp", "--agent", "codex"]</code></pre></div>
         <p>都存在 macOS 登录钥匙串里：邮箱密码在「钥匙串访问」里搜 Wicket 能看到，两步验证密钥的服务名是 wicket-totp。配置文件 ~/.config/wicket/imap.json 只存引用、不存明文，权限 600。密码只经标准输入传给命令行，不进命令参数和日志。</p>
       </details>
       <details>
-        <summary>Wicket 免费吗？在哪里看源码？</summary>
-        <p>Wicket 免费，采用 MIT 许可证开源。点击页面顶部的 GitHub 即可查看源码、构建说明和许可证。</p>
+        <summary>Wicket 免费开源吗？为什么说它更保护隐私？</summary>
+        <p>Wicket 免费，采用 MIT 许可证开源，桌面端和命令行源码全部公开在 GitHub。它创立之初就是为了保护隐私而设计的：密码和动态码存在本机 macOS 钥匙串，邮件直连邮箱服务器，不经过作者服务器，也不上报使用统计。因为开源，你可以直接核查代码放心使用；提功能或报 Bug 直接去 GitHub Issues 提交即可。</p>
       </details>
       <details>
         <summary>Wicket 支持哪些邮箱？支持 Outlook 或 Exchange 吗？</summary>
@@ -471,17 +500,24 @@ args = ["mcp", "--agent", "codex"]</code></pre></div>
   <div class="wrap">
     <img class="hello" src="assets/brand/mascot-hello.svg" width="240" height="260" alt="Wicket 的吉祥物在招手" data-reveal>
     <h2 data-reveal>门口见。</h2>
+    <p class="foot-note" data-reveal>MIT 开源，为保护隐私而生。好用就点个 Star，提功能或报 Bug 直接去 GitHub Issues。</p>
     <div class="cta" data-reveal style="--i:1">
       <a class="btn primary" href="https://pub-6ad33d2f5ccc440fb54a7e1ad325e127.r2.dev/v0.14.1/Wicket_0.14.1_aarch64.app.tar.gz">下载 Mac 版</a>
-      <a class="btn" href="wicket://open">已安装？打开 Wicket</a>
-      <a class="btn" href="https://github.com/webkubor/wicket">GitHub 源码</a>
+      <a class="btn" href="https://github.com/webkubor/wicket">
+        <svg class="star-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.8l2.85 5.77 6.37.93-4.61 4.49 1.09 6.35L12 17.34l-5.7 3 1.09-6.35-4.61-4.49 6.37-.93L12 2.8z"/></svg>
+        去 GitHub 点 Star
+      </a>
+      <a class="btn" href="https://github.com/webkubor/wicket/issues">GitHub 提 Issue</a>
     </div>
     <nav aria-label="外部链接">
+      <a href="wicket://open">打开 Wicket</a>
       <a href="https://github.com/webkubor/wicket/blob/main/LICENSE">MIT 许可证</a>
+      <a href="#open-source">开源与隐私</a>
       <a href="#news">最近更新</a>
       <a href="#gate">Agent 授权说明</a>
       <a href="#agent">接入 AI</a>
       <a href="skill.md">skill.md</a>
+      <button class="foot-link" type="button" data-coffee-open>请我喝咖啡</button>
       <a href="https://x.com/doctorDacker" rel="me">X @doctorDacker</a>
       <a href="llms.txt">llms.txt</a>
       <a href="en/" hreflang="en" lang="en">English</a>
@@ -490,5 +526,27 @@ args = ["mcp", "--agent", "codex"]</code></pre></div>
     <p class="meta">Wicket 0.14.1 · 作者 webkubor</p>
   </div>
 </footer>
+
+<dialog class="coffee-dlg" id="coffee-dlg" aria-labelledby="coffee-title">
+  <div class="coffee-box" data-seg-group>
+    <button class="coffee-close" type="button" data-coffee-close aria-label="关闭">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+    <h3 id="coffee-title">请作者喝杯咖啡</h3>
+    <p class="coffee-desc">Wicket 免费开源。如果它每天帮你省下了切邮箱、找验证码的时间，欢迎随意请杯咖啡。</p>
+    <div class="seg-tabs" role="tablist" aria-label="选择赞赏方式">
+      <button class="seg-tab" type="button" role="tab" id="tab-wechat" aria-controls="pane-wechat" aria-selected="true" tabindex="0">微信赞赏</button>
+      <button class="seg-tab" type="button" role="tab" id="tab-alipay" aria-controls="pane-alipay" aria-selected="false" tabindex="-1">支付宝</button>
+    </div>
+    <div class="coffee-pane" role="tabpanel" id="pane-wechat" aria-labelledby="tab-wechat">
+      <div class="coffee-qr"><img src="assets/sponsor/wechat.png" width="468" height="510" loading="lazy" alt="微信赞赏二维码"></div>
+      <p class="coffee-cap">微信扫一扫 · 感谢支持开源维护</p>
+    </div>
+    <div class="coffee-pane" role="tabpanel" id="pane-alipay" aria-labelledby="tab-alipay" hidden>
+      <div class="coffee-qr"><img src="assets/sponsor/alipay.png" width="499" height="558" loading="lazy" alt="支付宝赞赏二维码"></div>
+      <p class="coffee-cap">支付宝扫一扫 · 感谢支持开源维护</p>
+    </div>
+  </div>
+</dialog>
 </body>
 </html>
