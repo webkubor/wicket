@@ -16,13 +16,14 @@ if [[ "${1:-}" != --check ]]; then
 fi
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-mkdir -p "$stage/en" "$stage/assets/brand" "$stage/assets/shots"
+mkdir -p "$stage/en" "$stage/assets/brand" "$stage/assets/shots" "$stage/assets/sponsor"
 cp site/_redirects site/{index,contact,privacy,refund,terms}.html site/{app,film}.js site/{style,product}.css \
   site/{apple-touch-icon,favicon-32}.png site/{install-agent.sh,llms.txt,robots.txt,sitemap.xml,skill.md} "$stage/"
 cp site/en/index.html "$stage/en/"
 cp site/assets/og{,-en}.png "$stage/assets/"
 cp site/assets/brand/{favicon,logo,logo-white,mascot-hello,mascot-key,mascot-peek}.svg "$stage/assets/brand/"
 cp site/assets/shots/{codes,gate,gate-dialog,inbox,totp}-{dark,light}.webp "$stage/assets/shots/"
+cp site/assets/sponsor/{wechat,alipay}.png "$stage/assets/sponsor/"
 if [[ "${1:-}" == --check ]]; then
   echo "发布目录检查通过，共 $(find "$stage" -type f | wc -l | tr -d ' ') 个文件。"
   exit 0
