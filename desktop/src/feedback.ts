@@ -101,7 +101,9 @@ export function buildReport(el: Element, env: Env) {
   const commands = recentCommands();
   const matched = [...commands].reverse().find((c) => !c.ok && c.error && (error.includes(c.error.slice(0, 40)) || c.error.includes(error.slice(0, 40))));
   const root = document.documentElement;
+  const trace_id = `WK-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
   return {
+    trace_id,
     error,
     scene: sceneOf(el),
     context: contextOf(el),
