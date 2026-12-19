@@ -2,7 +2,11 @@
   "name": "wicket-desktop",
   "private": true,
   "license": "MIT",
-  "repository": { "type": "git", "url": "git+https://github.com/webkubor/wicket.git", "directory": "desktop" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/webkubor/wicket.git",
+    "directory": "desktop"
+  },
   "version": "0.14.1",
   "type": "module",
   "scripts": {
@@ -30,5 +34,6 @@
     "vite": "^6",
     "vitest": "^3.2.7",
     "vue-tsc": "^2"
-  }
+  },
+  "packageManager": "pnpm@12.30.1"
 }
