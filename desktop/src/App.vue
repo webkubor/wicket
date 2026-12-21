@@ -23,6 +23,7 @@ import AgentMailDialog from "./components/AgentMailDialog.vue";
 import LarkMailDialog from "./components/LarkMailDialog.vue";
 import TestmailDialog from "./components/TestmailDialog.vue";
 import { dragSidebarTo, resetSidebarWidth, SIDEBAR_MAX, SIDEBAR_MIN, sidebar, sidebarDragging, startSidebarDrag, toggleSidebar } from "./sidebarLayout";
+import AndroidDialog from "./components/AndroidDialog.vue";
 import AliasDialog from "./components/AliasDialog.vue";
 import UpdateDialog from "./components/UpdateDialog.vue";
 import { CHANGELOG, checkForUpdate, currentVersion, markSeen, pendingWhatsNew, skipVersion, type AvailableUpdate, type ChangelogEntry } from "./updates";
@@ -822,7 +823,7 @@ function onKeydown(e: KeyboardEvent) {
     refresh();
     return;
   }
-  if (composing.value || currentApproval.value || addDialog.value || agentOnboardList.value.length || checkDialog.value || showKeys.value || agentMailDialog.value || larkDialog.value || testmailDialog.value || aliasDialog.value) return;
+  if (composing.value || currentApproval.value || addDialog.value || agentOnboardList.value.length || checkDialog.value || showKeys.value || agentMailDialog.value || larkDialog.value || testmailDialog.value || aliasDialog.value || androidDialog.value) return;
   if (document.querySelector("dialog[open]")) return; // 身份验证器的添加 / 重命名 / 删除确认框开着
   const t = e.target as HTMLElement | null;
   const typing = !!t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
@@ -925,6 +926,7 @@ const agentMailDialog = ref<{ relogin?: string } | null>(null);
 /** 飞书 / Lark 邮箱的接入 / 重新授权；relogin 是要重新授权的 lark-cli profile */
 const larkDialog = ref<{ relogin?: string } | null>(null);
 const testmailDialog = ref(false);
+const androidDialog = ref(false);
 const aliasDialog = ref(false);
 
 /** 侧栏「添加邮箱」：Agent Mail 不填密码，走自己的对话框 */
@@ -1356,7 +1358,7 @@ onBeforeUnmount(() => {
   >
     <Atmosphere :mode="auroraMode" />
     <Sidebar
-      @android="exportAndroid"
+      @android="androidDialog = true"
       :inert="sidebar.collapsed"
       :aria-hidden="sidebar.collapsed || undefined"
       :accounts="accounts"
@@ -1636,6 +1638,7 @@ onBeforeUnmount(() => {
       @close="agentMailDialog = null"
       @done="onAgentMailDone"
     />
+    <AndroidDialog v-if="androidDialog" :accounts="accounts" @close="androidDialog = false" @export="exportAndroid" />
     <AliasDialog
       v-if="aliasDialog"
       :accounts="accounts"

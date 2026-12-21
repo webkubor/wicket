@@ -221,7 +221,7 @@ const isActive = (v: View) =>
       <div class="heading">
         <span>{{ L("账号", "Accounts") }}</span>
         <span class="head-actions">
-          <button v-if="accounts.length" class="icon add" :aria-label="L('导出到安卓', 'Export to Android')" :data-tip="L('导出到安卓（仅邮箱地址）', 'Export to Android (addresses only)')" data-tip-end @click="emit('android')">
+          <button v-if="accounts.length" class="icon add" :aria-label="L('扫码同步到安卓', 'Pair with Android')" :data-tip="L('扫码同步到安卓', 'Pair with Android')" data-tip-end @click="emit('android')">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="3.5" y="1" width="9" height="14" rx="2"/><path d="M6.5 12.5h3"/></svg>
           </button>
           <button class="icon add" :aria-label="L('转发地址', 'Forwarding addresses')" :data-tip="L('转发地址（Cloudflare）', 'Forwarding addresses (Cloudflare)')" data-tip-end @click="emit('manageAliases')"><Icon name="route" :size="14" /></button>

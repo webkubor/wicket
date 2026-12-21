@@ -9,3 +9,9 @@ export function androidAddresses(accounts: readonly Source[]): string[] {
     .filter(email => /^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test(email));
   return [...new Set(addresses)];
 }
+
+export function pairableAddresses(accounts: readonly Source[]): string[] {
+  return [...new Set(androidAddresses(accounts)
+    .filter(email => /@(gmail\.com|qq\.com|163\.com|126\.com)$/i.test(email))
+    .map(email => email.toLowerCase()))];
+}

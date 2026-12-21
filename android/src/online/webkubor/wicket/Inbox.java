@@ -16,7 +16,7 @@ import java.util.Date;
 final class Inbox {
     private final MainActivity a;
     private final int bg, paper, ink, subtle, accent, line;
-    private boolean unread;
+    private int filter;
     private final boolean dark;
 
     static View create(MainActivity a, List<Mail.Item> items, String email, boolean demo, boolean loading) {
@@ -52,6 +52,7 @@ final class Inbox {
         v.setTextColor(color);
         v.setTextSize(size);
         v.setTypeface(Typeface.create(bold ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+        if (bold) v.setTypeface(Typeface.DEFAULT_BOLD);
         v.setSingleLine();
         v.setEllipsize(TextUtils.TruncateAt.END);
         v.setGravity(Gravity.CENTER_VERTICAL);
@@ -88,6 +89,10 @@ final class Inbox {
                 } else if (name.equals("refresh")) {
                     c.drawArc(4,4,20,20,-16,308,false,p);
                     c.drawLines(new float[]{14,8,20,8,20,8,20,2},p);
+                } else if (name.equals("lock")) {
+                    c.drawArc(7,3,17,15,180,180,false,p);
+                    c.drawRoundRect(4,10,20,21,3,3,p);
+                    c.drawLine(12,14,12,17,p);
                 } else if (name.equals("down")) {
                     c.drawLines(new float[]{6,9,12,15,12,15,18,9},p);
                 } else {
@@ -104,52 +109,59 @@ final class Inbox {
         return v;
     }
 
+    private GradientDrawable surface(int top,int bottom,int radius,int stroke) {
+        GradientDrawable g=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{top,bottom});
+        g.setCornerRadius(dp(radius));
+        g.setStroke(1,stroke);
+        return g;
+    }
+
     private View build(List<Mail.Item> items, String email, boolean demo, boolean loading) {
+        int count=0, codes=0;
+        for(Mail.Item item:items){
+            if(item.unread)count++;
+            if(!MainActivity.otp(item.subject).isEmpty())codes++;
+        }
         LinearLayout root = stack(true);
-        root.setBackgroundColor(bg);
-        root.setPadding(dp(16),dp(8),dp(16),0);
+        root.setBackground(surface(dark?0xff25343e:0xffe5edf2,bg,0,0));
+        root.setPadding(dp(12),dp(5),dp(12),0);
         LinearLayout top = stack(false);
         LinearLayout account = stack(false);
         ImageView logo = new ImageView(a);
         logo.setImageResource(R.drawable.logo);
-        account.addView(logo,dp(34),dp(34));
+        account.addView(logo,dp(38),dp(38));
         LinearLayout info = stack(true);
-        info.setPadding(dp(9),0,dp(4),0);
-        info.addView(text("Wicket",18,ink,true));
-        info.addView(text(email,12,subtle,false));
+        info.setPadding(dp(7),0,dp(4),0);
+        LinearLayout title=stack(false);
+        title.addView(text("收件箱",20,ink,true));
+        title.addView(icon("down",subtle),dp(19),dp(19));
+        info.addView(title);
+        info.addView(text(demo?"示例邮箱  ·  "+count+" 封未读":email,12,subtle,false));
         account.addView(info,new LinearLayout.LayoutParams(0,-2,1));
-        account.addView(icon("down",subtle),dp(16),dp(16));
-        if (demo) {
-            TextView badge = text("演示",12,accent,true);
-            badge.setPadding(dp(8),dp(3),dp(8),dp(3));
-            badge.setBackground(shape(line,12));
-            account.addView(badge);
-        }
         action(account,0,12,a::accounts);
         account.setContentDescription("切换账号，" + email + (demo ? "，演示" : ""));
         top.addView(account,new LinearLayout.LayoutParams(0,-1,1));
         LinearLayout refresh = stack(false);
         refresh.setGravity(Gravity.CENTER);
-        refresh.addView(loading ? new ProgressBar(a) : icon("refresh",accent),dp(23),dp(23));
+        refresh.addView(loading ? new ProgressBar(a) : icon("refresh",subtle),dp(20),dp(20));
         if (!loading) action(refresh,0,24,a::refresh);
         refresh.setContentDescription(loading ? "正在同步" : "刷新邮件");
         top.addView(refresh,dp(48),dp(48));
-        root.addView(top,-1,dp(56));
-
-        LinearLayout title = stack(false);
-        title.addView(text("收件箱",26,ink,true),new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout compose = stack(false);
         int contrast = dark ? bg : paper;
-        compose.addView(icon("compose",contrast),dp(18),dp(18));
-        compose.addView(text("  写信",15,contrast,true));
-        compose.setPadding(dp(16),0,dp(16),0);
-        action(compose,accent,24,a::compose);
-        title.addView(compose,-2,dp(48));
-        root.addView(title,-1,dp(76));
+        compose.addView(icon("compose",contrast),dp(17),dp(17));
+        compose.addView(text("  写信",14,contrast,true));
+        compose.setPadding(dp(13),0,dp(13),0);
+        action(compose,accent,10,a::compose);
+        compose.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),
+            surface(dark?0xffa8d8f6:0xff5386a4,dark?accent:0xff2c5c7d,10,0x33102239),null));
+        compose.setElevation(dp(4));
+        top.addView(compose,-2,dp(40));
+        root.addView(top,-1,dp(67));
 
         LinearLayout search = stack(false);
-        search.setBackground(shape(paper,16));
-        search.setPadding(dp(15),0,dp(8),0);
+        search.setBackground(surface(dark?0x40121f29:0x66ffffff,dark?0x30121f29:0xaaffffff,12,line));
+        search.setPadding(dp(13),0,dp(4),0);
         search.addView(icon("search",subtle),dp(19),dp(19));
         EditText query = new EditText(a);
         query.setHint("搜索发件人、主题");
@@ -161,59 +173,76 @@ final class Inbox {
         query.setPadding(dp(10),0,0,0);
         query.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         search.addView(query,new LinearLayout.LayoutParams(0,-1,1));
-        root.addView(search,-1,dp(48));
+        TextView clear=text("×",21,subtle,false);
+        clear.setContentDescription("清除搜索");
+        clear.setGravity(Gravity.CENTER);
+        action(clear,0,18,()->query.setText(""));
+        search.addView(clear,dp(40),dp(40));
+        root.addView(search,-1,dp(44));
 
         LinearLayout tabs = stack(false);
-        TextView all = text("全部  " + items.size(),14,ink,true);
-        int count = 0;
-        for (Mail.Item item : items) if (item.unread) count++;
-        TextView fresh = text("未读  " + count,14,ink,true);
-        for (TextView tab : new TextView[]{all,fresh}) {
+        TextView[] options={text("全部  "+items.size(),13,ink,true),text("未读  "+count,13,ink,true),
+            text("验证码  "+codes,13,ink,true)};
+        for(TextView tab:options){
             tab.setGravity(Gravity.CENTER);
-            tab.setPadding(dp(12),0,dp(12),0);
-            tabs.addView(tab,-2,dp(48));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(37),1);
+            lp.setMargins(dp(2),0,dp(2),0);
+            tabs.addView(tab,lp);
         }
-        root.addView(tabs,-1,dp(60));
-
+        root.addView(tabs,-1,dp(55));
         ScrollView scroll = new ScrollView(a);
         LinearLayout list = stack(true);
-        list.setBackground(shape(paper,20));
+        list.setBackground(surface(dark?0xee2b3943:0xd9ffffff,dark?0xcc26333e:0xaaffffff,16,line));
         list.setClipToOutline(true);
         scroll.addView(list,-1,-2);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setPadding(0,0,0,dp(16));
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         Runnable render = () -> {
-            all.setSelected(!unread);
-            fresh.setSelected(unread);
-            all.setTextColor(unread ? subtle : accent);
-            fresh.setTextColor(unread ? accent : subtle);
-            all.setBackground(shape(unread ? 0 : line,24));
-            fresh.setBackground(shape(unread ? line : 0,24));
+            clear.setVisibility(query.length()==0?View.GONE:View.VISIBLE);
+            for(int i=0;i<options.length;i++){
+                TextView tab=options[i];
+                tab.setSelected(filter==i);
+                tab.setTextColor(filter==i?accent:subtle);
+                tab.setBackground(filter==i?surface(dark?0xff364c5c:Color.WHITE,dark?0xff314553:0xfff7fafc,10,line):null);
+                tab.setElevation(filter==i?dp(2):0);
+            }
             list.removeAllViews();
             String q = query.getText().toString().trim().toLowerCase(Locale.ROOT);
+            int index=0;
             for (Mail.Item item : items) {
-                if (unread && !item.unread) continue;
+                int provider=demo?new int[]{R.drawable.mail_gmail,R.drawable.mail_163,R.drawable.mail_qq}[index++%3]:
+                    email.endsWith("@gmail.com")?R.drawable.mail_gmail:email.endsWith("@qq.com")?R.drawable.mail_qq:
+                    email.endsWith("@163.com")?R.drawable.mail_163:email.endsWith("@126.com")?R.drawable.mail_126:0;
+                String code=MainActivity.otp(item.subject);
+                if (filter==1 && !item.unread || filter==2 && code.isEmpty()) continue;
                 if (!(item.from+" "+item.address+" "+item.subject).toLowerCase(Locale.ROOT).contains(q)) continue;
                 if (list.getChildCount()>0) {
                     View rule = new View(a);
                     rule.setBackgroundColor(line);
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1,1);
-                    lp.setMarginStart(dp(68));
+                    lp.setMarginStart(dp(73));
                     list.addView(rule,lp);
                 }
-                list.addView(row(item),-1,-2);
+                list.addView(row(item,provider,code),-1,-2);
             }
             if (list.getChildCount()==0) {
                 TextView empty = text(loading ? "正在同步…" : !q.isEmpty() ? "没有匹配的邮件" :
-                        unread ? "没有未读邮件" : "暂无邮件",15,subtle,false);
+                        filter==1 ? "没有未读邮件" : filter==2?"主题中暂无验证码":"暂无邮件",15,subtle,false);
                 empty.setGravity(Gravity.CENTER);
                 list.addView(empty,-1,dp(120));
             }
             scroll.scrollTo(0,0);
         };
-        all.setOnClickListener(v -> { unread=false; render.run(); });
-        fresh.setOnClickListener(v -> { unread=true; render.run(); });
+        for(int i=0;i<options.length;i++){
+            final int selected=i;
+            options[i].setOnClickListener(v->{
+                filter=selected;
+                render.run();
+                list.setAlpha(.6f);
+                list.animate().alpha(1).setDuration(140).start();
+            });
+        }
         query.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
             public void onTextChanged(CharSequence s,int start,int before,int count) {}
@@ -225,38 +254,61 @@ final class Inbox {
         return root;
     }
 
-    private View row(Mail.Item item) {
+    private View row(Mail.Item item,int provider,String code) {
         LinearLayout row = stack(false);
-        row.setPadding(dp(14),dp(16),dp(14),dp(16));
+        row.setPadding(dp(7),dp(12),dp(13),dp(12));
         String name = TextUtils.isEmpty(item.from) ? item.address : item.from;
         if (TextUtils.isEmpty(name)) name = "未知发件人";
-        int[] tones = dark ? new int[]{0xffa2cff1,0xff93d7c0,0xfff2bd98,0xffc8baf2}
-                : new int[]{0xff305e83,0xff20644f,0xff864a23,0xff654d91};
-        int color = tones[Math.floorMod(name.hashCode(),tones.length)];
-        TextView avatar = text(name.substring(0,name.offsetByCodePoints(0,1)).toUpperCase(Locale.ROOT),18,color,true);
+        LinearLayout marker=stack(false);
+        marker.setGravity(Gravity.CENTER);
+        View dot=new View(a);
+        dot.setBackground(shape(item.unread?accent:0,4));
+        marker.addView(dot,dp(7),dp(7));
+        row.addView(marker,dp(12),dp(44));
+        FrameLayout portrait=new FrameLayout(a);
+        TextView avatar=text(name.substring(0,name.offsetByCodePoints(0,1)).toUpperCase(Locale.ROOT),17,Color.WHITE,true);
         avatar.setGravity(Gravity.CENTER);
-        avatar.setBackground(shape((color & 0xffffff) | 0x22000000,21));
+        avatar.setBackground(surface(0xff9699a4,0xff666976,21,0x28ffffff));
         avatar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.addView(avatar,dp(42),dp(42));
-        LinearLayout details = stack(true);
-        details.setPadding(dp(12),0,0,0);
-        LinearLayout sender = stack(false);
-        if (item.unread) {
-            View dot = new View(a);
-            dot.setBackground(shape(accent,4));
-            sender.addView(dot,dp(7),dp(7));
+        portrait.addView(avatar,dp(41),dp(41));
+        if(provider!=0){
+            ImageView badge=new ImageView(a);
+            badge.setImageResource(provider);
+            badge.setPadding(dp(2),dp(2),dp(2),dp(2));
+            badge.setBackground(shape(Color.WHITE,6));
+            portrait.addView(badge,new FrameLayout.LayoutParams(dp(19),dp(19),Gravity.END|Gravity.BOTTOM));
         }
+        row.addView(portrait,dp(45),dp(45));
+        LinearLayout details = stack(true);
+        details.setPadding(dp(9),0,0,0);
+        LinearLayout sender = stack(false);
         TextView author = text(name,16,ink,item.unread);
-        author.setPadding(item.unread ? dp(6) : 0,0,dp(8),0);
+        author.setPadding(0,0,dp(7),0);
         sender.addView(author,new LinearLayout.LayoutParams(0,-2,1));
         String pattern = DateUtils.isToday(item.time) ? "HH:mm" : "M月d日";
         String when = new SimpleDateFormat(pattern,Locale.CHINA).format(new Date(item.time));
-        sender.addView(text(when,12,item.unread ? accent : subtle,false));
+        sender.addView(text(when,12,subtle,false));
         details.addView(sender,-1,-2);
-        TextView subject = text(TextUtils.isEmpty(item.subject) ? "（无主题）" : item.subject,
-                14,item.unread ? ink : subtle,false);
-        subject.setPadding(0,dp(4),0,0);
+        String title=TextUtils.isEmpty(item.subject)?"（无主题）":item.subject;
+        TextView subject=text(code.isEmpty()?title:title.replace(code,"••••••"),14,item.unread?ink:subtle,item.unread);
+        subject.setPadding(0,dp(3),0,0);
         details.addView(subject,-1,-2);
+        if(!code.isEmpty()){
+            LinearLayout chip=stack(false);
+            chip.setPadding(dp(10),0,dp(11),0);
+            chip.addView(icon("lock",accent),dp(14),dp(14));
+            TextView label=text("  ••••••    复制",13,accent,true);
+            chip.addView(label);
+            action(chip,dark?0xff354d5e:0xffe4eef4,9,()->{
+                a.copyCode(code);
+                label.setText("  ••••••    已复制");
+                label.postDelayed(()->label.setText("  ••••••    复制"),1800);
+            });
+            chip.setContentDescription("复制验证码");
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(34));
+            lp.topMargin=dp(7);
+            details.addView(chip,lp);
+        }
         row.addView(details,new LinearLayout.LayoutParams(0,-2,1));
         action(row,0,0,()->a.open(item));
         return row;

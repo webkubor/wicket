@@ -1,6 +1,5 @@
-//! 桌面端唯一的后端能力：在子进程里跑 `wicket <命令> --json ...`，把 stdout 原样交给前端。
-//! 不碰邮箱服务器，也不读凭据。
-//! 唯一例外是「添加邮箱」：用户输入的密码经子进程 stdin 交给 `wicket account add`，
+//! 普通邮箱操作交给 wicket CLI；安卓配对经独立的原生确认后，在本机将授权码直接发送至已配对设备。
+//! 「添加邮箱」的密码经子进程 stdin 交给 wicket account add。
 //! 这里只负责转交，不落盘、不打日志、不出现在任何错误信息里。
 //! 身份验证器的密钥 / otpauth 链接同样只经 stdin 交给 `wicket totp add`。
 //! 另有 `capture_qr`：调系统截图让用户框选屏幕上的二维码，把图片交给前端解码，临时文件读完即删。
@@ -10,6 +9,7 @@
 
 #[cfg(target_os = "macos")]
 mod notifications;
+mod pairing;
 
 #[tauri::command]
 async fn mail_notification(notice: Option<(String, String, String)>) -> Result<bool, String> {
@@ -474,7 +474,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .invoke_handler(tauri::generate_handler![export_android, mail_notification, run_wicket, capture_qr, reduce_transparency, haptic, feedback_capture, save_screenshot, diag_info])
+        .invoke_handler(tauri::generate_handler![pairing::pair_start, pairing::pair_status, pairing::pair_cancel, export_android, mail_notification, run_wicket, capture_qr, reduce_transparency, haptic, feedback_capture, save_screenshot, diag_info])
         .run(tauri::generate_context!())
         .expect("启动 Wicket 失败");
 }
