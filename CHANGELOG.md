@@ -4,7 +4,9 @@ All notable changes to Wicket (formerly email-cli / mailctl).
 
 ## [Unreleased]
 
-- 侧栏新增「我的回信」：集中看各账号（IMAP、飞书 / Lark、Agent Mail）发出的回信，标出对方是否已回；Agent 经授权层代发的标「代发」，还在等你确认的标「待确认」。命令行对应 `wicket replies`。
+## [0.15.0] - 2026-12-21
+
+- 侧栏新增「我的回信」：集中看各账号（IMAP、飞书 / Lark、Agent Mail）发出的回信，标出对方是否已回；Agent 经授权层代发的标「代发」，还在等你确认的标「待确认」。命令行对应 `wicket replies`。打开自己发出的信时，阅读区显示「发件账号」。
 - 修复 Agent 经 MCP 看不到已接入的飞书 / Lark 邮箱：`list_accounts`、`search`、`read_message` 等工具现在会包含飞书账号，仍按授权范围过滤。日报材料同样纳入飞书邮件。
 
 ## [0.14.1] - 2026-12-17

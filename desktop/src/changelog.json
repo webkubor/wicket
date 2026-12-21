@@ -1,5 +1,19 @@
 [
   {
+    "version": "0.15.0",
+    "date": "2026-12-21",
+    "title": "我的回信",
+    "title_en": "My Replies",
+    "items": [
+      "侧栏新增「我的回信」：集中看各账号（IMAP、飞书 / Lark、Agent Mail）发出的回信，标出对方是否已回，点「看回信」直接打开对方那封。Agent 代发的标「代发」，还在等你确认的标「待确认」。",
+      "修复 Agent 经 MCP 看不到已接入的飞书 / Lark 邮箱，仍按授权范围过滤；邮件日报同样纳入飞书邮件。"
+    ],
+    "items_en": [
+      "New My Replies view in the sidebar: replies you sent from every account (IMAP, Feishu / Lark, Agent Mail), with whether the other side has answered. Agent-sent replies are tagged, and drafts awaiting your approval show as Pending.",
+      "Fixed agents not seeing connected Feishu / Lark mailboxes over MCP, still filtered by grant scope; the mail digest now includes Feishu mail too."
+    ]
+  },
+  {
     "version": "0.14.1",
     "date": "2026-12-17",
     "title": "独立收信，修复 Mac 新邮件提醒",

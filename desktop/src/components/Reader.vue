@@ -102,6 +102,12 @@ const recipientsOpen = ref(false);
 watch(() => props.detail, () => (recipientsOpen.value = false));
 const multipleRecipients = computed(() => !!props.detail?.cc || /[,;]/.test(props.detail?.to ?? ""));
 const ready = computed(() => !!props.detail && !props.loading);
+/** 自己账号发出的信（「我的回信」里打开的已发送）显示「发件账号」 */
+const sentByAccount = computed(() => {
+  const addr = head.value?.sender.addr?.toLowerCase();
+  const a = props.account;
+  return !!addr && !!a && [a.email, a.display_email].some((e) => e?.toLowerCase() === addr);
+});
 
 // HTML 邮件放进 sandbox iframe（不给 allow-scripts / allow-same-origin），再加一层 CSP 禁脚本。
 // 只给 allow-popups：信里的链接（「立即订阅」之类）点了才能发出新窗口请求，
@@ -193,7 +199,7 @@ const htmlAdapts = computed(() => !!props.detail?.html && adaptsToTheme(props.de
               <div v-else-if="loading" class="recipients pending" aria-hidden="true" />
               <div v-if="account" class="small via">
                 <ProviderLogo :provider="account.provider" :size="14" :dot="accountDot" />
-                {{ L("收件账号", "Received by") }} <span v-redact>{{ account.display_email ?? account.email }}</span>
+                {{ sentByAccount ? L("发件账号", "Sent from") : L("收件账号", "Received by") }} <span v-redact>{{ account.display_email ?? account.email }}</span>
               </div>
               <div v-if="alias" class="small via">
                 <Icon name="route" :size="13" />

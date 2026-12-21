@@ -1,6 +1,6 @@
 [package]
 name = "wicket-desktop"
-version = "0.14.1"
+version = "0.15.0"
 description = "wicket 的 macOS 桌面前端"
 edition = "2021"
 license = "MIT"

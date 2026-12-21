@@ -7,7 +7,7 @@
     "url": "git+https://github.com/webkubor/wicket.git",
     "directory": "desktop"
   },
-  "version": "0.14.1",
+  "version": "0.15.0",
   "type": "module",
   "scripts": {
     "dev": "vite",

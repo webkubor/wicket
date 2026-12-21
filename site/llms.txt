@@ -1,6 +1,6 @@
 # Wicket
 
-> 人和 AI Agent 都能用的 Mac 邮箱 App，开源免费，自带命令行 wicket。人在 App 里一个窗口管理多个 Gmail、163、126、QQ 邮箱，验证码一键复制，内置两步验证身份验证器；Claude Code、Codex、Cursor 等 AI Agent 经 MCP 读信、写草稿，按范围和时长授权，直接发信需单独授权，全程审计。MIT 许可证，当前版本 0.14.1。原名 Mailctl。
+> 人和 AI Agent 都能用的 Mac 邮箱 App，开源免费，自带命令行 wicket。人在 App 里一个窗口管理多个 Gmail、163、126、QQ 邮箱，验证码一键复制，内置两步验证身份验证器；Claude Code、Codex、Cursor 等 AI Agent 经 MCP 读信、写草稿，按范围和时长授权，直接发信需单独授权，全程审计。MIT 许可证，当前版本 0.15.0。原名 Mailctl。
 
 Wicket (repo: webkubor/wicket, formerly Mailctl) is a free, open-source Mac mail app for people and their AI agents, with a bundled CLI. "Wicket" means the small door cut into a big gate: you use the gate, AI agents only get the wicket, and you decide whether it opens. It puts multiple Gmail, 163, 126 and QQ inboxes in one window, copies verification codes in one click, includes a TOTP authenticator, and lets AI agents read mail over MCP within time-limited grants approved by the user.
 
@@ -25,7 +25,7 @@ Wicket (repo: webkubor/wicket, formerly Mailctl) is a free, open-source Mac mail
 - 需要操作系统级隔离 Agent：Agent 授权是策略层，能跑 shell 的 Agent 仍可绕过，需在 Agent 权限里禁掉 `wicket` 和 `security` 命令。
 
 ## 安装
-App（推荐）：从 https://wicket.webkubor.online/#install 下载 `Wicket_0.14.1_aarch64.app.tar.gz`（Apple Silicon），解压后拖进「应用程序」。App 内置命令行 wicket，下载就能用。未经 Apple 公证：首次在 Finder 右键 →「打开」，或在「系统设置 → 隐私与安全性」点「仍要打开」。
+App（推荐）：从 https://wicket.webkubor.online/#install 下载 `Wicket_0.15.0_aarch64.app.tar.gz`（Apple Silicon），解压后拖进「应用程序」。App 内置命令行 wicket，下载就能用。未经 Apple 公证：首次在 Finder 右键 →「打开」，或在「系统设置 → 隐私与安全性」点「仍要打开」。
 
 只装命令行（Python 3.9+，只用标准库）：
 ```bash
