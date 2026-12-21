@@ -47,6 +47,7 @@ import { actionsLabel, aliasName, aliasNameOf, copyText, msgKey, providerLabel, 
 import { KEYS } from "./shortcuts";
 import { maskText, toggleRedact } from "./redact";
 import { feedbackToast } from "./feedback";
+import { play } from "./soundSettings";
 import { L } from "./i18n";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -190,6 +191,7 @@ async function copyCode(code: string) {
   if (!code) return;
   if (await copyText(code)) {
     copiedCode.value = code;
+    play("copy");
     sparkle();
     clearTimeout(copiedTimer);
     copiedTimer = window.setTimeout(() => (copiedCode.value = ""), 1800);
@@ -219,7 +221,11 @@ const mailWatcher = createWatcher({
   },
   focused: appFocused,
   onFresh: (fresh) => {
-    if (appFocused()) showToast(L(`收到 ${fresh.length} 封新邮件`, `New mail (${fresh.length})`));
+    // 前台：应用内提醒 + 一声；后台走系统通知，用系统通知音，不再叠一声（fresh 已排除静音账号）
+    if (appFocused()) {
+      showToast(L(`收到 ${fresh.length} 封新邮件`, `New mail (${fresh.length})`));
+      play("newMail");
+    }
     warmAccountViews([...new Set(fresh.map((m) => m.account))]);
     loadStats();
     loadCodes();
@@ -1132,10 +1138,12 @@ async function loadGate(force = true) {
     const s = await gate.status();
     gateError.value = "";
     let freshDraft = false;
+    let freshRequest = false;
     for (const r of s.requests) {
       if (!seenRequests.has(r.id)) {
         seenRequests.add(r.id);
         approvalQueue.value.push(r.id);
+        if (gatePrimed) freshRequest = true;
         if (gatePrimed) gateNotify(L(`${r.agent} 想要${actionsLabel(r.actions)}，打开 Wicket 审批`, `${r.agent} requests ${actionsLabel(r.actions)}. Open Wicket to review`));
       }
     }
@@ -1155,6 +1163,8 @@ async function loadGate(force = true) {
       }
     }
     gatePrimed = true;
+    // 新的授权申请弹出来时，前台响一声；后台交给系统通知
+    if (freshRequest && appFocused()) play("agent");
     if (freshDraft && view.value.kind !== "gate") gateFresh.value = true;
     const pending = new Set(s.requests.map((r) => r.id));
     approvalQueue.value = approvalQueue.value.filter((id) => pending.has(id));
@@ -1545,7 +1555,7 @@ onBeforeUnmount(() => {
       :default-from="currentAccount"
       :init="composeInit"
       @close="closeCompose"
-      @sent="(to) => showToast(L(`已发送给 ${to}`, `Sent to ${to}`))"
+      @sent="(to) => { play('sent'); showToast(L(`已发送给 ${to}`, `Sent to ${to}`)); }"
     />
     <ShortcutPanel v-if="showKeys" @close="showKeys = false" />
     <CommandPalette

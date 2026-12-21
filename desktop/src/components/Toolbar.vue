@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import type { Scope } from "../types";
 import Icon from "./Icon.vue";
 import ThemeMenu from "./ThemeMenu.vue";
+import SoundMenu from "./SoundMenu.vue";
 import GlassSelect from "./GlassSelect.vue";
 import { KEYS } from "../shortcuts";
 import { hasAddr, redacted, toggleRedact } from "../redact";
@@ -110,6 +111,7 @@ defineExpose({ focusSearch: () => { input.value?.focus(); input.value?.select();
         <Icon name="lang" />
       </button>
       <ThemeMenu />
+      <SoundMenu />
       <button class="icon" :aria-label="L('键盘快捷键', 'Keyboard shortcuts')" :data-tip="L('键盘快捷键（?）', 'Keyboard shortcuts (?)')" data-tip-end @click="emit('shortcuts')">
         <Icon name="command" />
       </button>

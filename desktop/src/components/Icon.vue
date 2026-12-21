@@ -3,7 +3,7 @@
 export type IconName =
   | "clip" | "compose" | "search" | "refresh" | "reply" | "forward" | "markRead" | "markUnread" | "copy" | "up" | "down"
   | "inbox" | "key" | "shield" | "plus" | "more" | "close" | "command" | "check" | "at" | "chevron" | "palette"
-  | "authenticator" | "eye" | "eyeOff" | "scan" | "image" | "import" | "digest" | "trash" | "send" | "route" | "lang" | "star" | "bell" | "flask" | "sidebar" | "camera";
+  | "authenticator" | "eye" | "eyeOff" | "scan" | "image" | "import" | "digest" | "trash" | "send" | "route" | "lang" | "star" | "bell" | "flask" | "sidebar" | "camera" | "sound" | "soundOff" | "play";
 
 defineProps<{ name: IconName; size?: number }>();
 
@@ -44,6 +44,10 @@ const PATHS: Record<IconName, string> = {
   close: "M4 4l8 8M12 4l-8 8",
   command: "M6 6V4.5A1.5 1.5 0 104.5 6zM6 6h4M6 6v4M10 6V4.5A1.5 1.5 0 1111.5 6zM10 6v4M6 10v1.5A1.5 1.5 0 114.5 10zM6 10h4M10 10v1.5a1.5 1.5 0 101.5-1.5z",
   check: "M3.5 8.5l3 3 6-7",
+  // 喇叭加两道声波：音效；soundOff 是喇叭加一个叉
+  sound: "M2.5 6.2h2.2L8 3.4v9.2L4.7 9.8H2.5zM10.6 6a2.8 2.8 0 010 4M12.3 4.3a5.2 5.2 0 010 7.4",
+  soundOff: "M2.5 6.2h2.2L8 3.4v9.2L4.7 9.8H2.5zM10.5 6.3l3 3.4M13.5 6.3l-3 3.4",
+  play: "M5.5 3.8v8.4L12 8z",
   bell: "M4 11.5V7.2a4 4 0 018 0v4.3l1.2 1.3H2.8zM6.6 14a1.5 1.5 0 002.8 0",
   at: "M10.5 8a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM10.5 8v1a1.8 1.8 0 003.5.5V8a6 6 0 10-2.4 4.8",
   chevron: "M4.5 6.5L8 10l3.5-3.5",

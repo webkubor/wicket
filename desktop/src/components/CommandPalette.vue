@@ -5,6 +5,7 @@ import { PALETTE_GROUPS, VARIANT_LABELS, FAMILY_LABELS, FAMILY_LABELS_EN, swatch
 import { variantName, variantPoem } from "../paletteLabels";
 import { setTheme, theme, type Scheme } from "../theme";
 import { notifySettings } from "../newMail";
+import { play, soundSettings, toggleSound } from "../soundSettings";
 import { isAgently, isLark, isTotpError, type Account, type Alias, type GateAgents, type MessageSummary, type TotpItem, type View } from "../types";
 import { aliasName, copyText, msgKey, parseSender, providerLabel } from "../util";
 import Icon, { type IconName } from "./Icon.vue";
@@ -115,6 +116,17 @@ const commands = computed<Cmd[]>(() => {
     run: () => emit("toggleNotify"),
   });
   out.push({
+    id: "sound", group: g0.action,
+    label: soundSettings.enabled ? L("关闭音效", "Turn off sounds") : L("打开音效", "Turn on sounds"),
+    sub: L("新邮件、发信、复制验证码、Agent 申请授权时的提示音；细项在工具栏「音效」里调", "Sounds for new mail, sending, copying codes and Agent requests; fine-tune under Sounds in the toolbar"),
+    keys: "sound audio yinxiao shengyin tishiyin mute jingyin", icon: "sound",
+    run: () => {
+      const on = toggleSound();
+      if (on) play("success");
+      emit("toast", on ? L("已打开音效", "Sounds on") : L("已关闭音效", "Sounds off"));
+    },
+  });
+  out.push({
     id: "larkmail", group: g0.action, label: L(props.accounts.some(isLark) ? "飞书 / Lark 邮箱…" : "接入飞书 / Lark 邮箱", props.accounts.some(isLark) ? "Feishu / Lark Mail…" : "Add Feishu / Lark Mail"),
     sub: L("公司用飞书（国内）或 Lark（海外）的企业邮箱", "Company mail on Feishu (China) or Lark (global)"), keys: "feishu lark fei shu qiye youxiang gongsi company mail", icon: "plus",
     run: () => emit("larkMail"),
@@ -174,7 +186,9 @@ const commands = computed<Cmd[]>(() => {
           return;
         }
         const code = Date.now() / 1000 < c.expires_at ? c.code : c.next;
-        emit("toast", (await copyText(code)) ? L(`已复制 ${t.issuer} 的动态码`, `Copied ${t.issuer} code`) : L("没能写入剪贴板", "Couldn't copy to clipboard"));
+        const ok = await copyText(code);
+        if (ok) play("copy");
+        emit("toast", ok ? L(`已复制 ${t.issuer} 的动态码`, `Copied ${t.issuer} code`) : L("没能写入剪贴板", "Couldn't copy to clipboard"));
       },
     });
   }

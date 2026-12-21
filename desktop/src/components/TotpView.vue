@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { totp } from "../api";
 import { isTotpError, type TotpAddResult, type TotpCode, type TotpCodeError, type TotpItem } from "../types";
 import { copyText } from "../util";
+import { play } from "../soundSettings";
 import Icon from "./Icon.vue";
 import TotpAddDialog from "./TotpAddDialog.vue";
 import TotpLogo from "./TotpLogo.vue";
@@ -180,6 +181,7 @@ async function copy(item: TotpItem) {
   if (s.kind !== "ok") return;
   if (await copyText(s.code)) {
     copiedId.value = item.id;
+    play("copy");
     sparkle();
     clearTimeout(copiedTimer);
     copiedTimer = window.setTimeout(() => (copiedId.value = ""), 1600);

@@ -2,6 +2,7 @@
 import { ref } from "vue";
 import { copyText } from "../util";
 import { redacted } from "../redact";
+import { play } from "../soundSettings";
 
 defineProps<{ codes: string[]; size?: "big" | "small" }>();
 const copied = ref("");
@@ -10,6 +11,7 @@ let timer: number | undefined;
 async function copy(code: string) {
   if (await copyText(code)) {
     copied.value = code;
+    play("copy");
     clearTimeout(timer);
     timer = window.setTimeout(() => (copied.value = ""), 1500);
   }

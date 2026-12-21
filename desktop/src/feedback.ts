@@ -5,6 +5,7 @@
 import { ref, type Directive } from "vue";
 import { L } from "./i18n";
 import { sparkle } from "./fx/sparkle";
+import { play } from "./soundSettings";
 
 // ---------- 最近执行的命令 ----------
 
@@ -124,55 +125,11 @@ export function buildReport(el: Element, env: Env) {
 }
 
 // ---------- 提示音 ----------
-// WebAudio 现合成，不带音频文件：成功是上行的两声钟片（C6 → G6，带一点泛音和尾音），失败是低一点的下行两声。
+// 走统一的音效引擎（sounds.ts）：成功上行两声、失败下行两声；跟随「音效」设置里的开关、音色和音量。
 
-let audio: AudioContext | null = null;
-function ctx(): AudioContext | null {
-  try {
-    audio ??= new AudioContext();
-    if (audio.state === "suspended") void audio.resume();
-    return audio;
-  } catch {
-    return null;
-  }
-}
-
-function bell(ac: AudioContext, freq: number, at: number, dur: number, peak: number) {
-  for (const [mult, g] of [[1, 1], [2.01, 0.28], [3.98, 0.08]] as const) {
-    const osc = ac.createOscillator();
-    const gain = ac.createGain();
-    osc.type = "sine";
-    osc.frequency.value = freq * mult;
-    gain.gain.setValueAtTime(0.0001, at);
-    gain.gain.exponentialRampToValueAtTime(peak * g, at + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + dur / mult);
-    osc.connect(gain).connect(ac.destination);
-    osc.start(at);
-    osc.stop(at + dur + 0.05);
-  }
-}
-
-export function playSuccess() {
-  const ac = ctx();
-  if (!ac) return;
-  const t = ac.currentTime + 0.01;
-  bell(ac, 1046.5, t, 0.5, 0.16);
-  bell(ac, 1568.0, t + 0.11, 0.9, 0.14);
-}
-
-export function playFail() {
-  const ac = ctx();
-  if (!ac) return;
-  const t = ac.currentTime + 0.01;
-  bell(ac, 523.25, t, 0.35, 0.12);
-  bell(ac, 392.0, t + 0.13, 0.5, 0.1);
-}
-
-export function playTap() {
-  const ac = ctx();
-  if (!ac) return;
-  bell(ac, 1760, ac.currentTime + 0.005, 0.08, 0.05);
-}
+export const playSuccess = () => play("success");
+export const playFail = () => play("fail");
+export const playTap = () => play("tap");
 
 // ---------- toast：App.vue 监听这个，统一用它的 toast 显示 ----------
 
