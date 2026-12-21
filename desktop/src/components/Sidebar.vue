@@ -46,6 +46,7 @@ const props = defineProps<{
 export type AccountAction = "test" | "password" | "remove" | "relogin" | "notify";
 export type TestMailAction = "copy" | "open" | "remove";
 const emit = defineEmits<{
+  android: [];
   select: [View]; retry: []; add: [provider?: string]; action: [kind: AccountAction, account: Account];
   changelog: []; checkUpdate: []; manageAliases: []; testMail: []; testMailAction: [kind: TestMailAction, address: TestAddress];
 }>();
@@ -220,6 +221,9 @@ const isActive = (v: View) =>
       <div class="heading">
         <span>{{ L("账号", "Accounts") }}</span>
         <span class="head-actions">
+          <button v-if="accounts.length" class="icon add" :aria-label="L('导出到安卓', 'Export to Android')" :data-tip="L('导出到安卓（仅邮箱地址）', 'Export to Android (addresses only)')" data-tip-end @click="emit('android')">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="3.5" y="1" width="9" height="14" rx="2"/><path d="M6.5 12.5h3"/></svg>
+          </button>
           <button class="icon add" :aria-label="L('转发地址', 'Forwarding addresses')" :data-tip="L('转发地址（Cloudflare）', 'Forwarding addresses (Cloudflare)')" data-tip-end @click="emit('manageAliases')"><Icon name="route" :size="14" /></button>
           <button class="icon add" :aria-label="L('添加邮箱', 'Add mailbox')" :data-tip="L('添加邮箱', 'Add mailbox')" data-tip-end @click="emit('add')"><Icon name="plus" :size="14" /></button>
         </span>

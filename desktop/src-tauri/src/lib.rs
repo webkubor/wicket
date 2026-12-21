@@ -474,7 +474,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .invoke_handler(tauri::generate_handler![mail_notification, run_wicket, capture_qr, reduce_transparency, haptic, feedback_capture, save_screenshot, diag_info])
+        .invoke_handler(tauri::generate_handler![export_android, mail_notification, run_wicket, capture_qr, reduce_transparency, haptic, feedback_capture, save_screenshot, diag_info])
         .run(tauri::generate_context!())
         .expect("启动 Wicket 失败");
 }
@@ -730,4 +730,37 @@ mod tests {
         assert!(out.contains("\"ok\": true"), "{out}");
         let _ = std::fs::remove_file(&state);
     }
+}
+
+
+#[tauri::command]
+fn export_android(addresses: Vec<String>) -> Result<(), ()> {
+    use std::io::Write;
+    let dir = home().join("Downloads");
+    let data = serde_json::json!({"format":"wicket-accounts-v1","accounts":addresses});
+    for i in 0..1000 {
+        let name = if i == 0 {
+            "wicket-accounts.json".to_owned()
+        } else {
+            format!("wicket-accounts-{i}.json")
+        };
+        let path = dir.join(name);
+        let mut options = std::fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(&path) {
+            Ok(mut file) => {
+                if file.write_all(data.to_string().as_bytes()).is_err() {
+                    let _ = std::fs::remove_file(path);
+                    return Err(());
+                }
+                let _ = Command::new("/usr/bin/open").arg("-R").arg(path).spawn();
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return Err(()),
+        }
+    }
+    Err(())
 }

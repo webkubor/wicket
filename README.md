@@ -11,7 +11,7 @@
 
 **免费开源的 Mac 邮箱。多个账号一起搜，登录验证码点一下就能复制。还可以让 Claude Code 或 Codex 只看指定来信，帮你起草回复。**
 
-[下载 Mac 版](https://wicket.webkubor.online/#install) · [看交互演示](https://wicket.webkubor.online/#film) · [快速开始](#快速开始) · [English](README.en.md)
+[下载 Mac 版](https://wicket.webkubor.online/#install) · [看交互演示](https://wicket.webkubor.online/#film) · [快速开始](#快速开始) · [Android 预览版](android/README.md) · [English](README.en.md)
 
 </div>
 

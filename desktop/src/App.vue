@@ -16,6 +16,7 @@ import DigestView from "./components/DigestView.vue";
 import LibraryView from "./components/LibraryView.vue";
 import ContactsView from "./components/ContactsView.vue";
 import GateApproval from "./components/GateApproval.vue";
+import { androidAddresses } from "./androidAccounts";
 import AccountDialog from "./components/AccountDialog.vue";
 import AgentOnboardSheet from "./components/AgentOnboardSheet.vue";
 import AgentMailDialog from "./components/AgentMailDialog.vue";
@@ -1077,6 +1078,19 @@ async function openAuthenticator() {
 }
 
 // ---------- 提示 ----------
+async function exportAndroid() {
+  const addresses = androidAddresses(accounts.value);
+  if (!addresses.length) return showToast(L("没有启用的 IMAP 邮箱", "No active IMAP mailboxes"));
+  if (!inTauri) return showToast(L("请在 Mac 客户端导出", "Export from the Mac app"));
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("export_android", { addresses });
+    showToast(L("地址已存到下载文件夹。请在安卓端导入并授权", "Addresses saved to Downloads. Import and authorize on Android."));
+  } catch {
+    showToast(L("导出失败，请检查下载文件夹权限", "Export failed. Check Downloads permissions."));
+  }
+}
+
 const toast = ref("");
 let toastTimer: number | undefined;
 function showToast(text: string) {
@@ -1342,6 +1356,7 @@ onBeforeUnmount(() => {
   >
     <Atmosphere :mode="auroraMode" />
     <Sidebar
+      @android="exportAndroid"
       :inert="sidebar.collapsed"
       :aria-hidden="sidebar.collapsed || undefined"
       :accounts="accounts"
