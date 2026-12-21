@@ -35,8 +35,13 @@ export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 
 pnpm tauri build --bundles app
 
-ARCH="$(uname -m)"
-[[ "$ARCH" == "arm64" ]] && ARCH="aarch64"
+# 按产物实际架构命名：终端跑在 Rosetta 下时 uname -m 会报 x86_64，产物却是 arm64（0.15.0 踩过，清单错挂成 darwin-x86_64）
+BIN="$(ls src-tauri/target/release/bundle/macos/Wicket.app/Contents/MacOS/* | head -1)"
+case "$(lipo -archs "$BIN")" in
+  *arm64*) ARCH="aarch64" ;;
+  *x86_64*) ARCH="x86_64" ;;
+  *) echo "错误: 认不出 $BIN 的架构" >&2; exit 2 ;;
+esac
 BUNDLE="src-tauri/target/release/bundle/macos"
 OUT="src-tauri/target/release/publish"
 rm -rf "$OUT"
