@@ -31,6 +31,7 @@ wicket accounts                    # 我有哪些邮箱、每个能做什么
 wicket list --limit 3              # 所有账号最近收了什么
 wicket search --query GitLab       # 所有账号里搜
 wicket codes                      # 所有账号里找验证码（主题中英文关键词都搜；--query 可指定一个词）
+wicket replies                     # 我的回信：已发送里的回复类邮件，标出对方回没回、是否 Agent 代发
 wicket read --account <邮箱> --id 0  # 读某封正文
 wicket stats                       # 各账号收件箱统计
 wicket mark --account <邮箱> --id 0 --read   # 标记已读/未读

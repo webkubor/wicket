@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 /// `totp` 是身份验证器用的（list / codes / add / rename / remove），见 docs/totp.md。
 /// `digest` 是邮件日报与飞书 / 企业微信推送，见 docs/digest.md；webhook 地址同样只经 stdin。
 const ALLOWED: &[&str] = &[
-    "accounts", "library", "list", "search", "read", "mark", "stats", "codes", "send", "gate", "account", "totp", "digest", "alias", "contacts", "feedback", "testmail",
+    "accounts", "library", "list", "search", "read", "replies", "mark", "stats", "codes", "send", "gate", "account", "totp", "digest", "alias", "contacts", "feedback", "testmail",
 ];
 const TIMEOUT: Duration = Duration::from_secs(120);
 /// App 里那份 CLI 用系统自带的 python3 跑（Dock 打开的 App 拿不到 Homebrew 的 PATH）。
@@ -577,6 +577,7 @@ mod tests {
         assert!(validate(&["folders".into()]).is_err());
         assert!(validate(&["--help".into()]).is_err());
         assert!(validate(&["list".into(), "--json".into()]).is_ok());
+        assert!(validate(&["replies".into(), "--json".into()]).is_ok());
         assert!(validate(&["gate".into(), "status".into(), "--json".into()]).is_ok());
         assert!(validate(&["mcp".into()]).is_err());
         assert!(validate(&["account".into(), "add".into(), "--json".into()]).is_ok());

@@ -225,6 +225,29 @@ export interface CodeMail {
   codes: string[];
 }
 
+/** `wicket replies --json` 的一行：我发出去的回信，见 scripts/wicket_replies.py。 */
+export interface MyReply {
+  account: string;
+  /** imap / lark / agently；只在 Agent 授权层草稿里的是 gate */
+  channel: string;
+  /** 邮箱里的邮件号；只在草稿记录里的（待确认、或已发出但邮箱已发送里没找到）是 null，打不开正文 */
+  uid: string | null;
+  folder: string;
+  index: number;
+  date: string;
+  subject: string;
+  to: string;
+  sender: string;
+  read: boolean;
+  /** 对方在这封之后回没回；草稿还没发出时是 null */
+  replied: boolean | null;
+  /** 对方最早的一封回信 */
+  reply: { date: string; sender: string; subject: string; uid?: string | null; folder?: string | null } | null;
+  /** Agent 经授权层代发的记录 */
+  agent: { name: string; draft_id: string; status: "sent" | "pending" | "failed" } | null;
+  source: "mailbox" | "gate";
+}
+
 export interface SendResult {
   ok: boolean;
   preview?: boolean;
@@ -247,6 +270,7 @@ export type View =
   /** 临时测试邮箱（Catchmail 等） */
   | { kind: "testmail"; address: string }
   | { kind: "codes" }
+  | { kind: "replies" }
   | { kind: "gate" }
   | { kind: "totp" }
   | { kind: "digest" }

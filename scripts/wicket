@@ -52,6 +52,7 @@ try:
     import wicket_attachments
     import wicket_downloads
     import wicket_library
+    import wicket_replies
 finally:
     sys.path.pop(0)
     sys.dont_write_bytecode = _previous_bytecode
@@ -3140,6 +3141,143 @@ def cmd_search(args: argparse.Namespace) -> int:
     return _each(args, one)
 
 
+# ---------- 我的回信：各账号已发送里的回复类邮件，标出对方回没回（纯逻辑在 wicket_replies.py） ----------
+
+REPLIES_SENT_SCAN = 60     # 每个账号最多看最近多少封已发送
+REPLIES_INBOX_SCAN = 150   # 判断「对方回没回」时看最近多少封收件箱
+_SENT_FOLDER_NAMES = ("sent messages", "sent", "sent items", "sent mail", "已发送", "已发送邮件", "已发邮件",
+                      "[gmail]/sent mail", "[gmail]/已发邮件")
+
+
+def imap_sent_folder(conn) -> str | None:
+    """找「已发送」文件夹：优先认服务器标的 \\Sent（RFC 6154），没有就按常见名字认。"""
+    typ, data = conn.list()
+    if typ != "OK":
+        raise WicketError(f"列文件夹失败：{_imap_text(data)}")
+    names = []
+    for item in data or []:
+        line = item.decode("utf-8", "replace") if isinstance(item, bytes) else ""
+        match = _LIST_RE.match(line)
+        if not match or "\\noselect" in match.group("flags").lower():
+            continue
+        name = utf7_decode(match.group("name").strip().strip('"'))
+        if "\\sent" in match.group("flags").lower().split():
+            return name
+        names.append(name)
+    lower = {n.lower(): n for n in names}
+    return next((lower[c] for c in _SENT_FOLDER_NAMES if c in lower), None)
+
+
+def imap_thread_headers(conn, uids: list[str], folder: str) -> list[dict]:
+    """按 UID 取认线程要用的信头（含 Message-ID / In-Reply-To / References），不改已读状态。"""
+    if not uids:
+        return []
+    typ, data = conn.uid("FETCH", ",".join(uids), "(UID BODY.PEEK[HEADER.FIELDS "
+                         "(FROM TO CC SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES)])")
+    if typ != "OK":
+        raise WicketError(f"读取邮件头失败：{_imap_text(data)}")
+    found: dict[str, dict] = {}
+    for item in data or []:
+        if not isinstance(item, tuple):
+            continue
+        uid = _UID_RE.search(item[0] or b"")
+        if not uid:
+            continue
+        msg = email_lib.message_from_bytes(item[1] or b"")
+        found[uid.group(1).decode()] = {
+            "uid": uid.group(1).decode(), "folder": folder,
+            "sender": _decode_header(msg.get("From")), "subject": _decode_header(msg.get("Subject")),
+            "date": _iso_date(msg.get("Date", "")),
+            "to": ", ".join(header_addresses(msg.get("To"))), "cc": ", ".join(header_addresses(msg.get("Cc"))),
+            "message_id": str(msg.get("Message-ID") or "").strip(),
+            "in_reply_to": str(msg.get("In-Reply-To") or "").strip(),
+            "references": " ".join(str(msg.get("References") or "").split()),
+        }
+    return [found[u] for u in uids if u in found]
+
+
+def _replies_imap(acc: dict) -> tuple[list[dict], list[dict]]:
+    with ImapSession(acc) as conn:
+        folder = imap_sent_folder(conn)
+        if not folder:
+            raise WicketError("找不到「已发送」文件夹")
+        imap_select(conn, folder)
+        uids = _imap_search(conn, None, "subject")
+        sent = imap_thread_headers(conn, list(reversed(uids[-REPLIES_SENT_SCAN:])), folder)
+        imap_select(conn, "INBOX")
+        uids = _imap_search(conn, None, "subject")
+        inbox = imap_thread_headers(conn, list(reversed(uids[-REPLIES_INBOX_SCAN:])), "INBOX")
+    return sent, inbox
+
+
+def _replies_lark(acc: dict) -> tuple[list[dict], list[dict]]:
+    sent = lark_list(acc, "sent", REPLIES_SENT_SCAN)
+    ids = [r["uid"] for r in sent if r.get("uid")]
+    detail: dict[str, dict] = {}
+    if ids:  # 列表里没有收件人和 In-Reply-To，一次批量补齐（只读，不要 HTML 正文）
+        data = run_lark(["mail", "+messages", "--message-ids", ",".join(ids), "--html=false"],
+                        acc["lark_profile"], timeout=120) or {}
+        for m in (data.get("messages") or []) if isinstance(data, dict) else []:
+            if isinstance(m, dict) and m.get("message_id"):
+                detail[str(m["message_id"])] = m
+    for r in sent:
+        m = detail.get(r["uid"], {})
+        refs = m.get("references") or ""
+        r.update(to=_lark_people(m.get("to")), cc=_lark_people(m.get("cc")),
+                 in_reply_to=str(m.get("in_reply_to") or ""),
+                 references=" ".join(refs) if isinstance(refs, list) else str(refs),
+                 message_id=str(m.get("smtp_message_id") or ""))
+    return sent, lark_list(acc, "INBOX", REPLIES_INBOX_SCAN)
+
+
+def _replies_agently(acc: dict) -> tuple[list[dict], list[dict]]:
+    return agently_list(acc, "sent", REPLIES_SENT_SCAN), agently_list(acc, "INBOX", REPLIES_INBOX_SCAN)
+
+
+def _self_addresses(acc: dict) -> list[str]:
+    own = [acc.get("email") or acc["key"]]
+    if acc["channel"] == "lark":
+        own += lark_addresses(acc["lark_profile"], acc["email"], local_only=True).get("send_as_aliases", [])
+    else:
+        own += [a["address"] for a in load_aliases(acc["key"]) if not a.get("catch_all")]
+    return [a.lower() for a in own if a]
+
+
+def replies_material(acc: dict) -> dict:
+    fetch = {"imap": _replies_imap, "lark": _replies_lark, "agently": _replies_agently}[acc["channel"]]
+    sent, inbox = fetch(acc)
+    for i, r in enumerate(sent):
+        r.pop("body", None)
+        r.update(account=acc["key"], channel=acc["channel"], index=i)
+        r.setdefault("sender", acc.get("email") or acc["key"])
+    for r in inbox:
+        r.pop("body", None)
+    return {"account": acc["key"], "channel": acc["channel"], "self": _self_addresses(acc), "sent": sent, "inbox": inbox}
+
+
+def gate_drafts_dir() -> Path:
+    return Path(os.environ.get("WICKET_GATE_DIR") or (Path.home() / ".config/wicket/gate"))
+
+
+def cmd_replies(args: argparse.Namespace) -> int:
+    targets = [a for a in _targets(collect_accounts(), args.account) if a["channel"] in ("imap", "lark", "agently")]
+    results = _per_account(targets, replies_material)
+    rows = wicket_replies.assemble(results, wicket_replies.load_gate_drafts(gate_drafts_dir()), max(1, min(args.limit, 200)))
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return 0
+    for r in rows:
+        if "error" in r:
+            print(c(f"{r['account']}：{r['error']}", "err"))
+            continue
+        agent = r.get("agent") or {}
+        state = "待确认" if agent.get("status") == "pending" else ("对方已回" if r.get("replied") else "未回")
+        tag = f" · {agent['name']} 代发" if agent else ""
+        print(f" {truncate(r.get('subject') or '(无主题)', 70)}")
+        print(c(f"   → {truncate(r.get('to') or '', 40)}  {r.get('date', '')[:16]}  {r['account']}  {state}{tag}", "dim"))
+    return 0
+
+
 def cmd_codes(args: argparse.Namespace) -> int:
     """在账号里找验证码邮件并提取验证码数字。"""
     if getattr(args, "json", False):
@@ -3740,6 +3878,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_codes)
 
+    p = sub.add_parser("replies", help="我的回信：已发送里的回复类邮件，标出对方回没回、是不是 Agent 代发")
+    p.add_argument("--account", help="省略则所有账号")
+    p.add_argument("--limit", type=int, default=50)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_replies)
+
     p = sub.add_parser("read", help="读某封邮件正文")
     p.add_argument("--account", required=True)
     p.add_argument("--id", type=int, help="列表序号（0 = 最新）")
@@ -3842,7 +3986,7 @@ def build_parser() -> argparse.ArgumentParser:
 # 服务只听本机用户目录下的 Unix socket（目录 700），闲置 10 分钟自己退出；脚本更新后旧服务会让位。
 # 连不上服务就照旧本地跑，结果完全一样。
 
-SERVE_COMMANDS = {"list", "search", "read", "stats", "codes", "mark", "folders"}
+SERVE_COMMANDS = {"list", "search", "read", "stats", "codes", "mark", "folders", "replies"}
 SERVE_IDLE_SECONDS = int(os.environ.get("WICKET_SERVE_IDLE") or 600)
 
 

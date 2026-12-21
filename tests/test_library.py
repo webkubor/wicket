@@ -14,7 +14,7 @@ class LibraryTest(unittest.TestCase):
         source = Path(__file__).resolve().parents[1] / "scripts"
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root)
-            for name in ("wicket", "wicket_attachments.py", "wicket_downloads.py", "wicket_library.py"):
+            for name in ("wicket", "wicket_attachments.py", "wicket_downloads.py", "wicket_library.py", "wicket_replies.py"):
                 shutil.copy(source / name, folder)
             subprocess.run([sys.executable, "-I", str(folder / "wicket"), "--help"],
                            check=True, stdout=subprocess.DEVNULL)

@@ -62,6 +62,7 @@
       "../../scripts/wicket_library.py": "cli/wicket_library.py",
       "../../scripts/wicket_downloads.py": "cli/wicket_downloads.py",
       "../../scripts/wicket_attachments.py": "cli/wicket_attachments.py",
+      "../../scripts/wicket_replies.py": "cli/wicket_replies.py",
       "../../scripts/wicket": "cli/wicket",
       "../../scripts/wicket-gate": "cli/wicket-gate",
       "../../scripts/wicket-totp": "cli/wicket-totp",

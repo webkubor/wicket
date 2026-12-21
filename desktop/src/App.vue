@@ -6,6 +6,8 @@ import { createWatcher, notifySettings, toggleMuted } from "./newMail";
 import Sidebar from "./components/Sidebar.vue";
 import MessageList from "./components/MessageList.vue";
 import CodesView from "./components/CodesView.vue";
+import RepliesView from "./components/RepliesView.vue";
+import { canOpenReply, replyToSummary } from "./replies";
 import Reader from "./components/Reader.vue";
 import Compose from "./components/Compose.vue";
 import GateView from "./components/GateView.vue";
@@ -39,7 +41,7 @@ import type { AccountAction, TestMailAction } from "./components/Sidebar.vue";
 import {
   isAccountError, isAgently, isLark, type Account, type AccountAddResult, type AccountError, type Alias, type CodeMail, type GateAgent, type GateAgents, type GateStatus,
   type MessageDetail,
-  type MessageSummary, type Scope, type Stats, type View,
+  type MessageSummary, type MyReply, type Scope, type Stats, type View,
 } from "./types";
 import { actionsLabel, aliasName, aliasNameOf, copyText, msgKey, providerLabel, unreadText } from "./util";
 import { KEYS } from "./shortcuts";
@@ -116,6 +118,8 @@ const accountDot = (key: string) => {
 const view = ref<View>({ kind: "all" });
 const items = ref<MessageSummary[]>([]);
 const codeItems = ref<CodeMail[]>([]);
+/** 「我的回信」：已发送里的回复类邮件 + Agent 代发 / 待确认的回信草稿 */
+const replyItems = ref<MyReply[]>([]);
 const accountErrors = ref<AccountError[]>([]);
 const listLoading = ref(false);
 const listError = ref("");
@@ -294,6 +298,11 @@ async function loadList(opts: { silent?: boolean } = {}) {
       codeItems.value = rows.filter((r): r is CodeMail => !isAccountError(r));
       recentCodes.value = codeItems.value;
       accountErrors.value = rows.filter(isAccountError);
+    } else if (view.value.kind === "replies") {
+      const rows = await wicket.replies(50);
+      if (token !== listToken) return;
+      replyItems.value = rows.filter((r): r is MyReply => !isAccountError(r));
+      accountErrors.value = rows.filter(isAccountError);
     } else if (view.value.kind === "testmail") {
       const addr = view.value.address;
       if (!testAddresses.value.length) await loadTestAddresses();
@@ -443,12 +452,12 @@ async function warmAliasViews() {
 // ---------- 切视图保留滚动位置和光标：每个视图记住上次的列表、滚动和光标，切回来先原样画出来再后台刷新 ----------
 const viewKey = (v: View) => (v.kind === "account" ? `account:${v.account}` : v.kind === "alias" ? `alias:${v.account}:${v.address}` : v.kind === "testmail" ? `testmail:${v.address}` : v.kind);
 const listScroller = () => document.querySelector<HTMLElement>(".list-pane .items");
-const viewMemory = new Map<string, { items: MessageSummary[]; codeItems: CodeMail[]; scroll: number; cursor: string }>();
+const viewMemory = new Map<string, { items: MessageSummary[]; codeItems: CodeMail[]; replyItems?: MyReply[]; scroll: number; cursor: string }>();
 
 function rememberList() {
   if (!pageView.value && !activeQuery.value) {
     viewMemory.set(viewKey(view.value), {
-      items: items.value, codeItems: codeItems.value, scroll: listScroller()?.scrollTop ?? 0, cursor: cursorKey.value,
+      items: items.value, codeItems: codeItems.value, replyItems: replyItems.value, scroll: listScroller()?.scrollTop ?? 0, cursor: cursorKey.value,
     });
   }
 }
@@ -460,6 +469,7 @@ async function selectView(v: View, opts: { focusList?: boolean } = {}) {
   activeQuery.value = "";
   items.value = mem?.items ?? [];
   codeItems.value = mem?.codeItems ?? [];
+  replyItems.value = mem?.replyItems ?? [];
   accountErrors.value = [];
   cursorKey.value = mem?.cursor ?? "";
   loadList();
@@ -496,6 +506,7 @@ const listTitle = computed(() => {
   if (view.value.kind === "contacts") return L("通讯录", "Contacts");
   if (noAccounts.value) return L("欢迎", "Welcome");
   if (view.value.kind === "codes") return L("验证码", "Codes");
+  if (view.value.kind === "replies") return L("我的回信", "My replies");
   if (activeQuery.value) return L(`搜索：${activeQuery.value}`, `Search: ${activeQuery.value}`);
   if (view.value.kind === "alias") return viewAlias.value ? aliasName(viewAlias.value) : view.value.address;
   if (view.value.kind === "testmail") return view.value.address;
@@ -520,6 +531,14 @@ const listSubtitle = computed(() => {
   if (view.value.kind === "contacts") return contactCount.value ? L(`${contactCount.value} 位联系人 · 只存在这台 Mac 上`, `${contactCount.value} ${contactCount.value === 1 ? "contact" : "contacts"} · Stored only on this Mac`) : L("常联系的人，写信时输名字就能找到", "People you write to, found by name when you compose");
   if (noAccounts.value) return L("添加一个邮箱就能开始", "Add a mailbox to get started");
   if (view.value.kind === "codes") return L("各账号最近的验证码邮件，点验证码直接复制", "Recent code emails from all accounts, click a code to copy");
+  if (view.value.kind === "replies") {
+    const n = replyItems.value.filter((r) => r.uid && r.replied === false).length;
+    const pending = replyItems.value.filter((r) => r.agent?.status === "pending").length;
+    const parts = [L("各账号发出的回信，新的在前", "Replies you sent from every account, newest first")];
+    if (n) parts.push(L(`${n} 封对方还没回`, `${n} awaiting a reply`));
+    if (pending) parts.push(L(`${pending} 封 Agent 草稿待确认`, `${pending} agent ${pending === 1 ? "draft" : "drafts"} to approve`));
+    return parts.join(" · ");
+  }
   const scopeName = { subject: L("主题", "subject"), sender: L("发件人", "sender"), body: L("正文", "body") }[activeScope.value];
   if (activeQuery.value) {
     const n = items.value.length;
@@ -742,7 +761,9 @@ const cursorKey = ref("");
 const composing = ref(false);
 
 const visibleRows = computed<MessageSummary[]>(() =>
-  view.value.kind === "codes" ? codeItems.value.map(codeToSummary) : items.value,
+  view.value.kind === "codes" ? codeItems.value.map(codeToSummary)
+    : view.value.kind === "replies" ? replyItems.value.filter(canOpenReply).map(replyToSummary)
+    : items.value,
 );
 
 const smoothScroll = (): ScrollBehavior => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
@@ -824,7 +845,7 @@ function onKeydown(e: KeyboardEvent) {
   }
   if (pageView.value) return;
   if (e.key === "/") {
-    if (view.value.kind === "codes") return;
+    if (view.value.kind === "codes" || view.value.kind === "replies") return;
     e.preventDefault();
     focusSearch();
   } else if (key === "j" || key === "k") {
@@ -958,6 +979,7 @@ function forgetMail(account: string) {
   items.value = items.value.filter((m) => m.account !== account);
   recentCodes.value = recentCodes.value.filter((m) => m.account !== account);
   codeItems.value = codeItems.value.filter((m) => m.account !== account);
+  replyItems.value = replyItems.value.filter((m) => m.account !== account);
   detailCodes.value = {};
 }
 
@@ -1429,6 +1451,22 @@ onBeforeUnmount(() => {
       :account-of="accountOf"
       :account-dot="accountDot"
       @open="(c) => openFromList(codeToSummary(c))"
+      @refresh="refresh"
+      @fix-password="fixPassword"
+    />
+    <RepliesView
+      v-else-if="view.kind === 'replies'"
+      :items="replyItems"
+      :account-errors="accountErrors"
+      :loading="listLoading"
+      :error="listError"
+      :open-key="openKey"
+      :cursor-key="cursorKey"
+      :account-of="accountOf"
+      :account-dot="accountDot"
+      @open="(r) => openFromList(replyToSummary(r))"
+      @open-reply="openMessage"
+      @gate="selectView({ kind: 'gate' })"
       @refresh="refresh"
       @fix-password="fixPassword"
     />

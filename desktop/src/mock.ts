@@ -19,6 +19,7 @@
 import data from "../dev/fake-data.json";
 import { ContactsFail, handleContacts } from "./mockContacts";
 import { handleTestmail } from "./mockTestmail";
+import { mockReplies, mockSentMail } from "./mockReplies";
 import type {
   Account, Alias, GateAgent, GateAgents, GateAgentStatus, GateAudit, GateDraft, GateGrant, GateRequest, GateStatus, Provider, TotpCode, TotpCodeError, TotpItem,
   Digest, DigestConfig, DigestHistoryEntry, DigestPushResult, DigestSchedule, DigestState,
@@ -521,6 +522,8 @@ function handle(args: string[], stdin?: string): unknown {
       ).slice(0, limit);
     }
     case "read": {
+      const sent = opt(args, "--attachment") ? null : mockSentMail(opt(args, "--account") ?? "", opt(args, "--uid") ?? "");
+      if (sent) return sent;
       const m = find(args);
       const id = opt(args, "--attachment");
       if (id) {
@@ -558,6 +561,8 @@ function handle(args: string[], stdin?: string): unknown {
           .map((m) => ({ account: m.account, uid: m.uid, date: m.date, sender: m.sender,
             subject: m.subject, codes: m.codes }))));
     }
+    case "replies":
+      return mockReplies(keys(account), limit);
     case "gate":
       return handleGate(args);
     case "send": {

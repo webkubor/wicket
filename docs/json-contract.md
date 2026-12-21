@@ -71,6 +71,22 @@ imap 通道的 `list` / `search` 每行另有 `to`（收件地址）和 `alias`�
 [{"account": "...", "uid": "48213", "date": "...", "sender": "...", "subject": "...", "codes": ["482913"]}]
 ```
 
+## replies
+
+`wicket replies --json [--account A] [--limit 50]` → 数组，新的在前。来源是各账号（imap / lark / agently）「已发送」里的回复类邮件：带 `In-Reply-To` / `References`，或主题以 `Re:` / `回复:` / `答复:` 开头；再加上 Agent 授权层里回复类的草稿记录（只读 `gate/drafts`）。
+
+```json
+[{"account": "...", "channel": "lark", "uid": "...", "folder": "sent", "index": 0, "date": "...",
+  "subject": "Re: ...", "to": "...", "sender": "...", "read": true,
+  "replied": true, "reply": {"date": "...", "sender": "...", "subject": "...", "uid": "...", "folder": "INBOX"},
+  "agent": null, "source": "mailbox"}]
+```
+
+- `replied`：同线程里这封之后有没有对方来信。认线程先看来信的 `In-Reply-To` / `References` 是否含这封的 Message-ID（IMAP 能拿到），否则看去掉前缀后主题相同且来信发件人是这封的收件人。只看每个账号最近 150 封收件箱。
+- `agent`：`{"name", "draft_id", "status"}`，`status` 为 `sent`（Agent 代发）/ `pending`（待你确认）/ `failed`。
+- `source: "gate"`：只在草稿记录里的行（待确认，或已发出但邮箱已发送里没对上），`uid` 为 `null`，`channel` 为 `gate`，打不开正文。
+- 单个账号失败照例是 `{"account", "error", "reason"?}`，排在最后。
+
 ## send
 
 `wicket send --json --from A --to T [--cc C] --subject S --body B --yes`

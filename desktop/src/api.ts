@@ -3,7 +3,7 @@ import type { DownloadRecord, LibraryRow } from "./library";
 // 普通浏览器里（pnpm dev）退回到内置 mock，方便看界面。
 import type {
   Account, AccountAddResult, AgentlyLogin, AgentlyStatus, LarkConnect, LarkLogin, LarkStatus, Alias, AliasStatus, AliasSyncResult, AccountError, AccountRemoveResult, Provider, CodeMail, GateAudit, GateDraft, GateAgent, GateAgents, GateGrant, GateGrantInput, GateStatus,
-  MessageDetail, MessageSummary, Scope, SendResult, Stats, DiscoveredAccount, TotpAddResult, TotpCode, TotpCodeError,
+  MessageDetail, MessageSummary, MyReply, Scope, SendResult, Stats, DiscoveredAccount, TotpAddResult, TotpCode, TotpCodeError,
   TotpItem, DigestState, DigestPatch, DigestConfig, DigestChannel, DigestChannelType, Digest, DigestRunResult,
   DigestHistoryEntry, DigestReport, DigestSkill, DigestSchedule, Contact, ContactFields, ContactDiscovery } from "./types";
 
@@ -75,6 +75,8 @@ export const wicket = {
   mark: (m: MessageSummary, read: boolean) =>
     run<{ ok: boolean; read: boolean }>(["mark", "--json", ...target(m), "--folder", m.folder, read ? "--read" : "--unread"]),
   codes: (limit = 5) => run<(CodeMail | AccountError)[]>(["codes", "--json", "--limit", String(limit)]),
+  /** 我的回信：各账号已发送里的回复类邮件 + Agent 代发 / 待确认的回信草稿。 */
+  replies: (limit = 50) => run<(MyReply | AccountError)[]>(["replies", "--json", "--limit", String(limit)]),
   send: (d: { from: string; to: string; cc: string; subject: string; body: string }, confirm: boolean) => {
     const args = ["send", "--json", "--from", d.from, "--to", d.to, "--subject", d.subject, "--body", d.body];
     if (d.cc.trim()) args.push("--cc", d.cc);

@@ -71,6 +71,7 @@ const commands = computed<Cmd[]>(() => {
   const go = (v: View) => () => emit("view", v);
   out.push(
     { id: "view:all", group: g0.go, label: L("全部收件箱", "All inboxes"), keys: "inbox all quanbushoujianxiang", icon: "inbox", run: go({ kind: "all" }) },
+    { id: "view:replies", group: g0.go, label: L("我的回信", "My replies"), keys: "replies sent wodehuixin huifu yifasong", icon: "reply", run: go({ kind: "replies" }) },
     { id: "view:favorites", group: g0.go, label: L("收藏", "Favorites"), keys: "star shoucang", icon: "star", run: go({ kind: "library", tab: "favorites" }) },
     { id: "view:files", group: g0.go, label: L("附件", "Attachments"), keys: "files downloads fujian", icon: "clip", run: go({ kind: "library", tab: "files" }) },
     { id: "view:codes", group: g0.go, label: L("验证码", "Codes"), keys: "codes yanzhengma", icon: "key", run: go({ kind: "codes" }) },
