@@ -1,5 +1,19 @@
 [
   {
+    "version": "0.16.0",
+    "date": "2026-12-21",
+    "title": "音效",
+    "title_en": "Sounds",
+    "items": [
+      "新增一套合成音效：新邮件、发信成功、复制验证码、Agent 申请授权、操作成功与失败各有提示音，只在窗口在前台时响；后台的新邮件仍用系统通知音。",
+      "工具栏喇叭按钮里可以选钟片、木琴、水滴三套音色，调音量，逐项开关并试听；⌘K 搜「音效」一键开关。"
+    ],
+    "items_en": [
+      "New synthesized sounds for new mail, mail sent, code copied, agent requests, success and failure. They play only while the window is in front; background new-mail alerts keep the system sound.",
+      "Use the speaker button in the toolbar to pick Chime, Marimba or Droplet, set the volume, and toggle or preview each sound. Press ⌘K and search Sounds to turn them on or off."
+    ]
+  },
+  {
     "version": "0.15.0",
     "date": "2026-12-21",
     "title": "我的回信",
