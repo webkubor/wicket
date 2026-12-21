@@ -471,7 +471,7 @@ def fetch_rows(account: str | None, limit: int) -> list[dict]:
     args = [sys.executable, str(WICKET), "list", "--json", "--limit", str(limit)]
     if account:
         args += ["--account", account]
-    env = {**os.environ, "WICKET_CHANNELS": "imap,agently"}
+    env = {**os.environ, "WICKET_CHANNELS": "imap,agently,lark"}
     try:
         proc = subprocess.run(args, capture_output=True, text=True, env=env, timeout=WICKET_TIMEOUT, check=False)
     except subprocess.TimeoutExpired:

@@ -31,6 +31,8 @@ MAX_LIMIT = 50
 AUDIT_STATUS_LIMIT = 50
 WICKET_TIMEOUT = 120
 PROTOCOL_VERSION = "2025-06-18"
+# Agent 能看到的通道，和桌面端一致：直连 IMAP、Agent Mail、飞书 / Lark（lark-cli）。不开 Apple Mail / 网页通道。
+AGENT_CHANNELS = "imap,agently,lark"
 
 
 class GateError(Exception):
@@ -419,7 +421,7 @@ def reject_draft(draft_id: str) -> None:
 # ---------- 调 wicket ----------
 
 def run_wicket(args: list[str], stdin: str | None = None) -> Any:
-    env = {**os.environ, "WICKET_CHANNELS": "imap,agently"}
+    env = {**os.environ, "WICKET_CHANNELS": AGENT_CHANNELS}
     try:
         proc = subprocess.run([sys.executable, str(WICKET), *args], capture_output=True, text=True,
                               env=env, timeout=WICKET_TIMEOUT, check=False, input=stdin)

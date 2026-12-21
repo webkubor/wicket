@@ -52,7 +52,7 @@ Wicket 不自己存 Agent Mail 的凭据，全部经腾讯官方命令行 `agent
 
 登录过期时这个账号的元素是 `{"account": "...", "error": "Agent Mail 登录过期，请重新登录", "reason": "login"}`。
 
-`WICKET_CHANNELS` 新增取值 `agently`；桌面端、授权层、日报默认用 `imap,agently`。
+`WICKET_CHANNELS` 新增取值 `agently`；桌面端、授权层、日报默认用 `imap,agently,lark`（已接入的飞书 / Lark 账号也算）。
 
 ## 二、转发地址（wicket alias）
 

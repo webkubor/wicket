@@ -4,6 +4,8 @@ All notable changes to Wicket (formerly email-cli / mailctl).
 
 ## [Unreleased]
 
+- 修复 Agent 经 MCP 看不到已接入的飞书 / Lark 邮箱：`list_accounts`、`search`、`read_message` 等工具现在会包含飞书账号，仍按授权范围过滤。日报材料同样纳入飞书邮件。
+
 ## [0.14.1] - 2026-12-17
 
 - 常规查信不再启动 Apple Mail，命令行仍可显式启用。

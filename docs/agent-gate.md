@@ -135,4 +135,4 @@ YAML 不引第三方库，按两格缩进的条目处理，遇到同名 `mail` �
 | `create_draft` | `draft` 或 `send` | 参数 `from`、`to`、`cc`、`subject`、`body`；只有 `draft` 授权时存草稿等用户确认，有该发件账号的 `send` 授权时立即发出（发送失败则草稿留给用户处理）。`body` 可用 Markdown，发出时排成 HTML 邮件并附纯文本 |
 | `draft_status` | 无 | 参数 `id`，看草稿是否已被你发送或拒绝 |
 
-Agent 侧只走 imap 通道（`WICKET_CHANNELS=imap`）。
+Agent 侧走直连 IMAP、Agent Mail 和已接入的飞书 / Lark 账号（`WICKET_CHANNELS=imap,agently,lark`，与桌面端一致），不启动 Apple Mail、不开网页通道。
