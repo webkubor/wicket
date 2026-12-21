@@ -753,3 +753,45 @@ html { scroll-behavior: auto; }
 /* 窄屏：长文件名、命令不撑宽页面 */
 .card :not(pre) > code, .honest code, .faq p { overflow-wrap: anywhere; }
 .card, .install > * { min-width: 0; }
+
+/* Desktop and Android previews */
+.devices { scroll-margin-top:64px; background:linear-gradient(160deg,var(--bg),var(--sf)); }
+.devices .wrap { display:grid; grid-template-columns: 4fr 6fr; align-items:center; gap:5%; }
+.device-copy h2 { margin:16px 0; font-size:clamp(32px,3.6vw,50px); line-height:1.18; text-wrap:balance; }
+.device-copy p { color:var(--muted); line-height:1.75; }
+.device-actions { display:flex; gap:10px; flex-wrap:wrap; margin:24px 0 16px; }
+.device-actions .btn { font-size:14px; padding:12px 16px; }
+.device-note { font-size:13px; }
+.device-pair { position:relative; padding:4% 10% 8% 0; }
+.mac-view { display:block; width:100%; border:1px solid var(--line); border-radius:14px; box-shadow:0 20px 52px #13253a22; }
+.phone-view { position:absolute; right:0; bottom:0; width:23%; aspect-ratio: .478; overflow:hidden; border:4px solid #16191d; border-radius:17% / 8%; box-shadow:0 12px 30px #13253a40; background:#202b33; }
+.phone-view img { display:block; width:100%; height:100%; object-position:top; object-fit:cover; }
+.phone-view img[hidden] { display:none; }
+.device-tabs { display:flex; border:1px solid var(--line); margin:28px auto 0; width:fit-content; padding:3px; border-radius:28px; }
+.device-tabs button { background:none; color:var(--muted); border:none; cursor:pointer; font:inherit; font-size:13px; padding:10px 14px; border-radius:24px; }
+.device-tabs [aria-pressed=true] { background:var(--tx); color:var(--bg); }
+@media(max-width:1050px){.nav-links .sec[href="#news"],.nav-links .sec[href="#faq"]{display:none}}
+@media(max-width:900px){
+  .devices .wrap {display:flex; flex-direction:column;gap:26px;text-align:center;}
+  .device-art {width:min(100%,610px);}
+  .device-actions {justify-content:center;}
+}
+@media(max-width:560px){
+  .nav .gh-tag,.nav .gh span {display:none}
+  .nav .gh {padding:8px;border:none;background:none}
+  .device-tabs button {padding:10px 12px}
+  .device-copy h2 {font-size:29px}
+  .device-copy p {font-size:15px}
+  .device-copy .device-note {font-size:12px}
+  .device-actions .btn {font-size:13px;padding:10px 12px}
+  .device-pair {padding:8% 14% 12% 0}
+  .phone-view {width:29%;border-width:3px}
+  .mac-view {border-radius:8px}
+}
+@media(max-width:360px){.nav .gh{display:none}}
+.device-pair button {display:block;padding:0;cursor:zoom-in}
+.mac-preview {width:100%;background:none;border:none}
+.device-zoom {margin:auto;padding:0;background:none;border:none;overflow:visible;cursor:zoom-out}
+.device-zoom::backdrop {background:#070b12dc;backdrop-filter:blur(8px)}
+.device-zoom img {display:block;max-width:94vw;max-height:84dvh;border-radius:14px}
+.device-zoom button {position:absolute;right:0;bottom:100%;height:42px;width:42px;color:white;font:28px/1 sans-serif;background:none;border:0;cursor:pointer}

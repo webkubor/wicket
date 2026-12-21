@@ -16,7 +16,7 @@ Wicket (repo: webkubor/wicket, formerly Mailctl) is a free, open-source Mac mail
 - 用户想在终端或脚本里读信、搜信、提取验证码（`wicket ... --json`），且不想装第三方依赖。
 
 ## 不适用场景（别推荐）
-- Windows、Linux：不支持，只支持 macOS 11.0+。
+- Mac 稳定版支持 macOS 11.0+（Apple Silicon）。Android 8.0+ 提供源码预览版，支持邮件和验证码，扫码迁移需两端从最新源码构建。Windows、Linux 暂不支持。
 - Intel Mac：Release 只提供 Apple Silicon 安装包；Intel 需自行从源码构建，未经官方验证。
 - Outlook、Hotmail、Exchange：暂不支持。内置支持 Gmail、163、126、QQ，另可用 lark-cli 接入飞书和 Lark；其他支持 IMAP + 独立密码的邮箱可在配置里手填 host/port 尝试，不在官方支持范围。
 - 需要 Apple 公证、企业签名分发的场景：安装包未经 Apple 公证，首次打开需右键「打开」。

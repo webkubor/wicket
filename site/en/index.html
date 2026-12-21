@@ -118,7 +118,7 @@
       "name": "Where does Wicket store my mail passwords and 2FA secrets?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "In your macOS login Keychain. Search for Wicket in Keychain Access to see mail passwords; 2FA secrets are under the service name wicket-totp. The config file ~/.config/wicket/imap.json only holds references, never plain text, and is mode 600. Passwords reach the command-line tool through standard input only, never as command arguments or in logs."
+        "text": "Mac stores app passwords and authenticator secrets in the login Keychain. Android encrypts app passwords with a device key. After you match the digits and approve on Mac, selected app passwords travel over an encrypted local connection. The QR code contains no passwords."
       }
     },
     {
@@ -139,10 +139,10 @@
     },
     {
       "@type": "Question",
-      "name": "Does Wicket run on Windows, Linux or Intel Macs?",
+      "name": "Which devices does Wicket support?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Only macOS 11.0 or later, because passwords depend on the macOS Keychain. The download is built for Apple Silicon (M-series chips). Intel Macs are unsupported. Windows and Linux are not supported."
+        "text": "The stable download requires an Apple Silicon Mac running macOS 11 or later. The Android 8.0+ source preview supports email and code copying. Agent approvals and the authenticator are Mac features. No iOS, Windows, Linux or Intel Mac packages are available."
       }
     },
     {
@@ -166,6 +166,7 @@
     <nav class="nav-links" aria-label="Page">
       <a class="sec" href="#gate">Agent access</a>
       <a class="sec" href="#open-source">Open source</a>
+      <a class="devices-link" href="#android">Android</a>
       <a class="sec" href="#news">What's new</a>
       <a class="sec" href="#install">Install</a>
       <a class="sec" href="#agent">Connect AI</a>
@@ -240,6 +241,28 @@
 </section>
 
 <!-- ============ Agent access, real screens ============ -->
+<section class="sec-pad devices" id="android" aria-labelledby="device-title">
+  <div class="wrap">
+    <div class="device-copy">
+      <span class="kicker">Mac + Android</span>
+      <h2 id="device-title">One inbox, two screens.</h2>
+      <p>On Mac, see accounts, messages and the open email side by side. On Android, copy a code straight from the list.</p>
+      <div class="device-actions">
+        <a class="btn primary" href="#install">Download for Mac</a>
+        <a class="btn" href="https://github.com/webkubor/wicket/tree/main/android">Android preview source ↗</a>
+      </div>
+      <p class="device-note">Android 8.0+ requires a local build. QR pairing requires current source builds on both devices. The stable Mac download doesn’t include pairing yet.</p>
+    </div>
+    <div class="device-art">
+      <div class="device-pair">
+        <button type="button" class="mac-preview" aria-label="Enlarge Mac preview"><img class="mac-view" loading="lazy" src="../assets/shots/inbox-light.webp" alt="Three-pane Mac inbox"></button>
+        <button type="button" class="phone-view" aria-label="Enlarge Android preview"><img loading="lazy" src="../assets/shots/android-inbox.webp" alt="Wicket Android · Inbox"><img loading="lazy" src="../assets/shots/android-setup.webp" alt="Wicket Android · Pairing" hidden><img loading="lazy" src="../assets/shots/android-dark.webp" alt="Wicket Android · Dark mode" hidden></button>
+      </div>
+      <div class="device-tabs" role="group" aria-label="Select Android screenshot"><button type="button" aria-pressed="true" data-screen="0">Inbox</button><button type="button" aria-pressed="false" data-screen="1">Pairing</button><button type="button" aria-pressed="false" data-screen="2">Dark mode</button></div>
+    </div>
+  </div>
+</section>
+
 <section class="sec-pad" id="gate">
   <div class="wrap">
     <div class="sec-head center" data-reveal>
@@ -324,7 +347,7 @@
     <div class="sec-head center" data-reveal>
       <span class="kicker">Install</span>
       <h2>Up and running in two minutes</h2>
-      <p>macOS 11.0 or later only.</p>
+      <p>Stable release for Apple Silicon Macs with macOS 11+. <a href="#android">See Android preview</a></p>
     </div>
     <div class="install">
       <div class="card main" data-reveal>
@@ -472,7 +495,7 @@ args = ["mcp", "--agent", "codex"]</code></pre></div>
       </details>
       <details>
         <summary>Where does Wicket store my mail passwords and 2FA secrets?</summary>
-        <p>In your macOS login Keychain. Search for Wicket in Keychain Access to see mail passwords; 2FA secrets are under the service name wicket-totp. The config file ~/.config/wicket/imap.json only holds references, never plain text, and is mode 600. Passwords reach the command-line tool through standard input only, never as command arguments or in logs.</p>
+        <p>Mac stores app passwords and authenticator secrets in the login Keychain. Android encrypts app passwords with a device key. After you match the digits and approve on Mac, selected app passwords travel over an encrypted local connection. The QR code contains no passwords.</p>
       </details>
       <details>
         <summary>Is Wicket free and open source? Why is it better for privacy?</summary>
@@ -483,8 +506,8 @@ args = ["mcp", "--agent", "codex"]</code></pre></div>
         <p>Gmail, 163, 126 and QQ Mail are built in, with server settings filled in automatically. Outlook, Hotmail and Exchange are not supported yet. Other providers that offer IMAP with a separate password can be tried by setting host and port in the config file, but they are not officially supported.</p>
       </details>
       <details>
-        <summary>Does Wicket run on Windows, Linux or Intel Macs?</summary>
-        <p>Only macOS 11.0 or later, because passwords depend on the macOS Keychain. The download is built for Apple Silicon (M-series chips). Intel Macs are unsupported. Windows and Linux are not supported.</p>
+        <summary>Which devices does Wicket support?</summary>
+        <p>The stable download requires an Apple Silicon Mac running macOS 11 or later. The Android 8.0+ source preview supports email and code copying. Agent approvals and the authenticator are Mac features. No iOS, Windows, Linux or Intel Mac packages are available.</p>
       </details>
       <details>
         <summary>macOS says the app can't be opened or the developer can't be verified. What do I do?</summary>

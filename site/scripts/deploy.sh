@@ -23,6 +23,7 @@ cp site/en/index.html "$stage/en/"
 cp site/assets/og{,-en}.png "$stage/assets/"
 cp site/assets/brand/{favicon,logo,logo-white,mascot-hello,mascot-key,mascot-peek}.svg "$stage/assets/brand/"
 cp site/assets/shots/{codes,gate,gate-dialog,inbox,totp}-{dark,light}.webp "$stage/assets/shots/"
+cp site/assets/shots/android-{inbox,setup,dark}.webp "$stage/assets/shots/"
 cp site/assets/sponsor/{wechat,alipay}.png "$stage/assets/sponsor/"
 if [[ "${1:-}" == --check ]]; then
   echo "发布目录检查通过，共 $(find "$stage" -type f | wc -l | tr -d ' ') 个文件。"

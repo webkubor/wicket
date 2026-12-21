@@ -118,7 +118,7 @@
       "name": "Wicket 把邮箱密码和两步验证密钥存在哪？",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "都存在 macOS 登录钥匙串里：邮箱密码在「钥匙串访问」里搜 Wicket 能看到，两步验证密钥的服务名是 wicket-totp。配置文件 ~/.config/wicket/imap.json 只存引用、不存明文，权限 600。密码只经标准输入传给命令行，不进命令参数和日志。"
+        "text": "Mac 将邮箱授权码和动态码密钥保存在登录钥匙串。Android 用设备密钥加密保存邮箱授权码。扫码配对时，核对两端数字并在 Mac 允许后，选中的邮箱授权码经局域网加密传到手机。二维码不含授权码。"
       }
     },
     {
@@ -139,10 +139,10 @@
     },
     {
       "@type": "Question",
-      "name": "Wicket 支持 Windows、Linux 或 Intel Mac 吗？",
+      "name": "Wicket 支持哪些设备？",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "只支持 macOS 11.0 及以上，因为密码依赖 macOS 钥匙串。此处提供的是 Apple Silicon（M 系列芯片）安装包；暂不支持 Intel Mac。Windows 和 Linux 不支持。"
+        "text": "Mac 稳定版支持 Apple Silicon 机型，需 macOS 11 或更高版本。Android 8.0 及以上可自行构建预览版，支持收发邮件和复制验证码，暂不支持 Agent 授权和身份验证器。暂无 iOS、Windows、Linux 或 Intel Mac 安装包。"
       }
     },
     {
@@ -166,6 +166,7 @@
     <nav class="nav-links" aria-label="页面导航">
       <a class="sec" href="#gate">Agent 授权</a>
       <a class="sec" href="#open-source">开源与隐私</a>
+      <a class="devices-link" href="#android">Android</a>
       <a class="sec" href="#news">更新</a>
       <a class="sec" href="#install">安装</a>
       <a class="sec" href="#agent">接入 AI</a>
@@ -240,6 +241,28 @@
 </section>
 
 <!-- ============ 授权实拍 ============ -->
+<section class="sec-pad devices" id="android" aria-labelledby="device-title">
+  <div class="wrap">
+    <div class="device-copy">
+      <span class="kicker">Mac + Android</span>
+      <h2 id="device-title">同一封信，两种打开方式。</h2>
+      <p>Mac 上并排看账号、列表和正文。手机上先看来信，点一下就能复制验证码。</p>
+      <div class="device-actions">
+        <a class="btn primary" href="#install">下载 Mac 稳定版</a>
+        <a class="btn" href="https://github.com/webkubor/wicket/tree/main/android">Android 预览版源码 ↗</a>
+      </div>
+      <p class="device-note">Android 8.0+，目前需自行构建。扫码迁移需两端使用新版源码构建，官网 Mac 稳定版尚未包含此功能。</p>
+    </div>
+    <div class="device-art">
+      <div class="device-pair">
+        <button type="button" class="mac-preview" aria-label="放大 Mac 截图"><img class="mac-view" loading="lazy" src="assets/shots/inbox-light.webp" alt="Mac 三栏收件箱"></button>
+        <button type="button" class="phone-view" aria-label="放大 Android 截图"><img loading="lazy" src="assets/shots/android-inbox.webp" alt="Wicket Android · 收件箱"><img loading="lazy" src="assets/shots/android-setup.webp" alt="Wicket Android · 扫码接入" hidden><img loading="lazy" src="assets/shots/android-dark.webp" alt="Wicket Android · 深色模式" hidden></button>
+      </div>
+      <div class="device-tabs" role="group" aria-label="切换 Android 截图"><button type="button" aria-pressed="true" data-screen="0">收件箱</button><button type="button" aria-pressed="false" data-screen="1">扫码接入</button><button type="button" aria-pressed="false" data-screen="2">深色模式</button></div>
+    </div>
+  </div>
+</section>
+
 <section class="sec-pad" id="gate">
   <div class="wrap">
     <div class="sec-head center" data-reveal>
@@ -324,7 +347,7 @@
     <div class="sec-head center" data-reveal>
       <span class="kicker">安装</span>
       <h2>两分钟装好</h2>
-      <p>只支持 macOS 11.0 及以上。</p>
+      <p>Mac 稳定版适用于 macOS 11+ 的 Apple Silicon 机型。 <a href="#android">查看 Android 预览版</a></p>
     </div>
     <div class="install">
       <div class="card main" data-reveal>
@@ -472,7 +495,7 @@ args = ["mcp", "--agent", "codex"]</code></pre></div>
       </details>
       <details>
         <summary>Wicket 把邮箱密码和两步验证密钥存在哪？</summary>
-        <p>都存在 macOS 登录钥匙串里：邮箱密码在「钥匙串访问」里搜 Wicket 能看到，两步验证密钥的服务名是 wicket-totp。配置文件 ~/.config/wicket/imap.json 只存引用、不存明文，权限 600。密码只经标准输入传给命令行，不进命令参数和日志。</p>
+        <p>Mac 将邮箱授权码和动态码密钥保存在登录钥匙串。Android 用设备密钥加密保存邮箱授权码。扫码配对时，核对两端数字并在 Mac 允许后，选中的邮箱授权码经局域网加密传到手机。二维码不含授权码。</p>
       </details>
       <details>
         <summary>Wicket 免费开源吗？为什么说它更保护隐私？</summary>
@@ -483,8 +506,8 @@ args = ["mcp", "--agent", "codex"]</code></pre></div>
         <p>目前内置支持 Gmail、163、126、QQ 邮箱，添加时自动选择服务器地址。暂不支持 Outlook、Hotmail 和 Exchange。其他支持 IMAP 和独立密码登录的邮箱，可以在配置文件里手动填 host 和 port 尝试，但不在官方支持范围内。</p>
       </details>
       <details>
-        <summary>Wicket 支持 Windows、Linux 或 Intel Mac 吗？</summary>
-        <p>只支持 macOS 11.0 及以上，因为密码依赖 macOS 钥匙串。此处提供的是 Apple Silicon（M 系列芯片）安装包；暂不支持 Intel Mac。Windows 和 Linux 不支持。</p>
+        <summary>Wicket 支持哪些设备？</summary>
+        <p>Mac 稳定版支持 Apple Silicon 机型，需 macOS 11 或更高版本。Android 8.0 及以上可自行构建预览版，支持收发邮件和复制验证码，暂不支持 Agent 授权和身份验证器。暂无 iOS、Windows、Linux 或 Intel Mac 安装包。</p>
       </details>
       <details>
         <summary>下载后 macOS 提示「无法打开」或「无法验证开发者」怎么办？</summary>

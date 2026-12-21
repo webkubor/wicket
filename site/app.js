@@ -139,3 +139,28 @@
     if (location.hash === "#coffee") requestAnimationFrame(openCoffee);
   }
 })();
+
+const previews = document.querySelectorAll(".phone-view img");
+const screens = document.querySelectorAll(".device-tabs button");
+screens.forEach((tab,index) => tab.addEventListener("click", () => {
+  screens.forEach((button,i) => button.setAttribute("aria-pressed",String(index === i)));
+  previews.forEach((image,i) => { image.hidden = i !== index; });
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+    previews[index].animate([{opacity:.5,transform:"translateY(5px)"},{opacity:1,transform:"none"}],{duration:200});
+}));
+document.querySelectorAll(".device-pair button").forEach(button => {
+  button.addEventListener("click", () => {
+    const modal = document.createElement("dialog");
+    modal.className = "device-zoom";
+    const close = document.createElement("button");
+    close.textContent = "×";
+    close.setAttribute("aria-label", document.documentElement.lang.startsWith("en") ? "Close" : "关闭");
+    const image = button.querySelector("img:not([hidden])").cloneNode();
+    image.loading = "eager";
+    modal.append(close, image);
+    document.body.append(modal);
+    modal.addEventListener("click", () => modal.close());
+    modal.addEventListener("close", () => modal.remove());
+    modal.showModal();
+  });
+});
