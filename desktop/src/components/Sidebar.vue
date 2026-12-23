@@ -136,7 +136,7 @@ const isActive = (v: View) =>
     <div class="traffic" data-tauri-drag-region />
 
     <div class="scroll">
-      <div class="heading">{{ L("邮箱", "Mailboxes") }}</div>
+      <div class="heading">{{ L("邮件", "Mail") }}</div>
       <div class="group">
         <button class="item" :class="{ active: isActive({ kind: 'all' }) }" :aria-current="isActive({ kind: 'all' }) ? 'page' : undefined" @click="emit('select', { kind: 'all' })">
           <span class="ico"><Icon name="inbox" /></span>
@@ -159,10 +159,35 @@ const isActive = (v: View) =>
           <span class="ico"><Icon :name="tab === 'favorites' ? 'star' : 'clip'" /></span>
           <span class="name">{{ tab === "favorites" ? L("收藏", "Favorites") : L("附件", "Attachments") }}</span>
         </button>
+        <button
+          class="item"
+          :class="{ active: isActive({ kind: 'contacts' }) }"
+          :aria-current="isActive({ kind: 'contacts' }) ? 'page' : undefined"
+          :title="L('常联系的人：邮箱、手机号、微信号', 'People you write to: email, phone, WeChat')"
+          @click="emit('select', { kind: 'contacts' })"
+        >
+          <span class="ico"><Icon name="at" /></span>
+          <span class="name">{{ L("通讯录", "Contacts") }}</span>
+        </button>
+      </div>
+
+      <div class="heading">{{ L("工具", "Tools") }}</div>
+      <div class="group">
         <button class="item" :class="{ active: isActive({ kind: 'codes' }) }" :aria-current="isActive({ kind: 'codes' }) ? 'page' : undefined" @click="emit('select', { kind: 'codes' })">
           <span class="ico"><Icon name="key" /></span>
           <span class="name">{{ L("验证码", "Codes") }}</span>
           <span v-if="codeCount" class="badge" :aria-label="L(`最近 ${codeCount} 封验证码邮件`, codeCount === 1 ? '1 recent code email' : `${codeCount} recent code emails`)">{{ codeCount }}</span>
+        </button>
+        <button
+          class="item"
+          :class="{ active: isActive({ kind: 'totp' }) }"
+          :aria-current="isActive({ kind: 'totp' }) ? 'page' : undefined"
+          :title="L(`网站登录用的动态码（${KEYS.authenticator}）`, `One-time codes for signing in to sites (${KEYS.authenticator})`)"
+          @click="emit('select', { kind: 'totp' })"
+        >
+          <span class="ico"><Icon name="authenticator" /></span>
+          <span class="name">{{ L("身份验证器", "Authenticator") }}</span>
+          <span v-if="totpCount" class="badge" :aria-label="L(`${totpCount} 个网站`, totpCount === 1 ? '1 site' : `${totpCount} sites`)">{{ totpCount }}</span>
         </button>
         <button
           class="item"
@@ -184,17 +209,6 @@ const isActive = (v: View) =>
         </button>
         <button
           class="item"
-          :class="{ active: isActive({ kind: 'totp' }) }"
-          :aria-current="isActive({ kind: 'totp' }) ? 'page' : undefined"
-          :title="L(`网站登录用的动态码（${KEYS.authenticator}）`, `One-time codes for signing in to sites (${KEYS.authenticator})`)"
-          @click="emit('select', { kind: 'totp' })"
-        >
-          <span class="ico"><Icon name="authenticator" /></span>
-          <span class="name">{{ L("身份验证器", "Authenticator") }}</span>
-          <span v-if="totpCount" class="badge" :aria-label="L(`${totpCount} 个网站`, totpCount === 1 ? '1 site' : `${totpCount} sites`)">{{ totpCount }}</span>
-        </button>
-        <button
-          class="item"
           :class="{ active: isActive({ kind: 'digest' }) }"
           :aria-current="isActive({ kind: 'digest' }) ? 'page' : undefined"
           :title="L(`把新邮件总结成日报，推到飞书或企业微信群（${KEYS.digest}）`, `Sum up new mail in a daily digest and push it to a Lark or WeCom group (${KEYS.digest})`)"
@@ -202,21 +216,6 @@ const isActive = (v: View) =>
         >
           <span class="ico"><Icon name="digest" /></span>
           <span class="name">{{ L("邮件日报", "Mail digest") }}</span>
-        </button>
-        <button
-          class="item"
-          :class="{ active: isActive({ kind: 'contacts' }) }"
-          :aria-current="isActive({ kind: 'contacts' }) ? 'page' : undefined"
-          :title="L('常联系的人：邮箱、手机号、微信号', 'People you write to: email, phone, WeChat')"
-          @click="emit('select', { kind: 'contacts' })"
-        >
-          <span class="ico"><Icon name="at" /></span>
-          <span class="name">{{ L("通讯录", "Contacts") }}</span>
-        </button>
-        <!-- 反馈入口：不藏在底部的小星星里，直接开 GitHub Issues -->
-        <button class="item" :title="L('MIT 开源项目：去 GitHub 提功能或报 Bug', 'MIT open source: request features or report bugs on GitHub')" @click="openCommunity('issues')">
-          <span class="ico"><Icon name="send" /></span>
-          <span class="name">{{ L("反馈问题", "Send feedback") }}</span>
         </button>
       </div>
 
@@ -319,6 +318,8 @@ const isActive = (v: View) =>
     </div>
 
     <div v-if="!loading && !error" class="foot">
+      <!-- 快捷添加只在还没有邮箱时出现；有了以后用「账号」旁的 +，把高度让给菜单 -->
+      <template v-if="!accounts.length">
       <div class="quick-head">
         <span class="quick-label">{{ L("添加邮箱", "Add mailbox") }}</span>
         <button class="quick-more" :aria-label="L('添加其他邮箱', 'Add another mailbox')" :data-tip="L('其他邮箱（126、QQ）', 'Other mailboxes (126, QQ)')" data-tip-end @click="emit('add')">
@@ -339,6 +340,12 @@ const isActive = (v: View) =>
           <ProviderLogo provider="feishu" :size="16" /><span>{{ L("飞书 / Lark", "Feishu / Lark") }}</span>
         </button>
       </div>
+      </template>
+      <!-- 反馈入口：不藏在小星星菜单里，直接开 GitHub Issues -->
+      <button class="item feedback" :title="L('MIT 开源项目：去 GitHub 提功能或报 Bug', 'MIT open source: request features or report bugs on GitHub')" @click="openCommunity('issues')">
+        <span class="ico"><Icon name="send" /></span>
+        <span class="name">{{ L("反馈问题", "Send feedback") }}</span>
+      </button>
       <div class="version-line">
         <BrandMark
           class="brand-link" :lit="!!updateVersion" :aria-label="`Wicket ${version || '…'}`"
@@ -374,10 +381,10 @@ const isActive = (v: View) =>
 .scroll { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 8px; }
 .group { padding: 0 8px; display: flex; flex-direction: column; gap: 2px; }
 .heading {
-  display: flex; align-items: center; justify-content: space-between; height: 28px;
-  padding: 8px 8px 0 16px; font-size: 11px; font-weight: 600; color: var(--text-3);
+  display: flex; align-items: center; justify-content: space-between; height: 24px;
+  margin-top: 16px; padding: 0 8px 0 16px; font-size: 11px; font-weight: 600; color: var(--text-3);
 }
-.heading:first-child { padding-top: 0; }
+.heading:first-child { margin-top: 0; }
 .heading .add { width: 22px; height: 22px; }
 .head-actions { display: inline-flex; gap: 2px; }
 .aliases { display: flex; flex-direction: column; gap: 1px; padding-left: 18px; }
@@ -415,6 +422,9 @@ const isActive = (v: View) =>
 .row:hover .account, .row.menu-open .account { padding-right: 32px; }
 .row:hover .account .badge, .row.menu-open .account .badge { display: none; }
 .foot { flex: none; padding: 8px 12px 8px; }
+.item.feedback { width: calc(100% + 8px); margin: 0 -4px; color: var(--text-2); }
+.item.feedback .ico { color: var(--text-3); }
+.quick-add + .item.feedback { margin-top: 6px; }
 .add-mail {
   min-width: 0; height: 30px; padding: 0 6px; display: flex; align-items: center; gap: 5px;
   border: 1px solid var(--hairline); border-radius: var(--radius); background: transparent;
