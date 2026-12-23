@@ -1507,7 +1507,9 @@ def lark_accounts() -> list[dict]:
         out.append({"key": email, "email": email, "display": _lark_label(brand), "kind": "lark",
                     "provider": brand, "brand": brand, "lark_profile": name, "gmail": False, "enabled": True,
                     "server": "open.larksuite.com" if brand == "lark" else "open.feishu.cn", "port": None,
-                    "folders": [], "channel": "lark", "chrome_profile": None})
+                    "folders": [], "channel": "lark", "chrome_profile": None,
+                    # 别名（如公司域名地址）是用户认得的那个：列表、报错、授权弹窗都用它
+                    **lark_addresses(name, email, local_only=True)})
     return out
 
 
@@ -1609,8 +1611,9 @@ def lark_status() -> dict:
         info = saved.get(item["profile"]) or {}
         item["email"] = str(info.get("email") or "")
         item["connected"] = bool(item["email"]) and not info.get("hidden")
-        if item["connected"] and item["mail_ready"]:
-            item.update(lark_addresses(item["profile"], item["email"]))
+        if item["connected"]:
+            # 授权过期时联网查不了别名，用上次的缓存，弹窗里的地址才和侧栏一致
+            item.update(lark_addresses(item["profile"], item["email"], local_only=not item["mail_ready"]))
         item["dismissed"] = bool(info.get("dismissed")) and not item["connected"]
         item["no_mailbox"] = bool(info.get("no_mailbox")) and not item["connected"]
         item["links"] = LARK_LINKS[item["brand"]]
@@ -2566,7 +2569,9 @@ def resolve_account(accounts: list[dict], wanted: str) -> dict:
     """按邮箱全名 / 前缀 / Apple Mail 账户名定位账号；命中多个时报错让调用方写全。"""
     if not wanted:
         raise WicketError("必须指定 --account")
-    exact = [a for a in accounts if a["email"] == wanted or a["key"] == wanted]
+    # 别名（侧栏显示的那个地址）也能定位到账号，和界面看到的一致
+    exact = [a for a in accounts if wanted.lower() in {str(x).lower() for x in (
+        a["email"], a["key"], a.get("display_email"), *(a.get("send_as_aliases") or [])) if x}]
     if len(exact) == 1:
         return exact[0]
     if len(exact) > 1:

@@ -235,7 +235,9 @@ onMounted(async () => {
             <div v-if="p.send_as_aliases?.length" class="meta" v-redact>
               {{ L("主地址", "Primary") }} {{ p.email }} · {{ L("别名", "Aliases") }} {{ p.send_as_aliases.join(", ") }}
             </div>
-            <div class="meta">{{ p.label }} · {{ p.connected ? L("已接入", "Added") : L("已授权邮件", "Mail authorized") }}</div>
+            <div class="meta">{{ p.label }} · {{
+              !p.mail_ready ? (p.signed_in ? L("还没授权邮件", "Mail not authorized yet") : L("登录已过期", "Sign-in expired"))
+              : p.connected ? L("已接入", "Added") : L("已授权邮件", "Mail authorized") }}</div>
           </div>
           <button v-if="relogin" class="btn small" :disabled="!!busy" @click="authorize(p)">{{ L("重新授权", "Authorize again") }}</button>
           <span v-else-if="p.connected" class="done" :aria-label="L('已接入', 'Added')"><Icon name="check" :size="14" /></span>

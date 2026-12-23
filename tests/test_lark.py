@@ -315,6 +315,12 @@ class LarkMailTests(unittest.TestCase):
         self.assertEqual(str(ctx.exception), self.mc.LARK_LOGIN_EXPIRED)
         self.assertEqual(self.mc.account_error(acc, ctx.exception).get("reason"), "login")
 
+    def test_resolve_account_by_display_alias(self):
+        accs = [{"key": "me@corp.example", "email": "me@corp.example",
+                 "display_email": "me@alias.example", "send_as_aliases": ["me@alias.example"]}]
+        self.assertEqual(self.mc.resolve_account(accs, "Me@Alias.example")["key"], "me@corp.example")
+        self.assertEqual(self.mc.resolve_account(accs, "me@corp.example")["key"], "me@corp.example")
+
     def test_login_asks_only_mail_scopes_and_returns_link(self):
         out = self.mc.lark_login("global-corp")
         self.assertTrue(out["url"].startswith("https://accounts.larksuite.com/"))

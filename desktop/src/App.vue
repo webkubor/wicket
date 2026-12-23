@@ -227,6 +227,7 @@ const mailWatcher = createWatcher({
   },
   focused: appFocused,
   onErrors: (errors) => { watchedErrors.value = errors; },
+  label: (k) => { const a = accounts.value.find((x) => x.key === k); return a?.display_email ?? a?.email ?? k; },
   onFresh: (fresh) => {
     // 前台：应用内提醒 + 一声；后台走系统通知，用系统通知音，不再叠一声（fresh 已排除静音账号）
     if (appFocused()) {

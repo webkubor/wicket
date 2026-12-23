@@ -23,6 +23,11 @@ const PASSWORD_NAME: Record<string, string> = {
 function isLogin(e: AccountError) {
   return e.reason === "login" || e.error.includes("登录失败"); // 匹配 CLI 返回的原文，不翻译
 }
+/** 和侧栏同一个地址：飞书 / Lark 有别名时显示别名，不显示内部主地址 */
+function addr(e: AccountError) {
+  const a = props.accountOf(e.account);
+  return a?.display_email ?? a?.email ?? e.account;
+}
 function provider(e: AccountError) {
   return props.accountOf(e.account)?.provider ?? "";
 }
@@ -41,16 +46,16 @@ function passwordName(e: AccountError) {
       <ProviderLogo :provider="provider(e)" :size="20" />
       <div class="body">
         <template v-if="isLogin(e) && agently(e)">
-          <div class="title"><span v-redact>{{ e.account }}</span> {{ L("登录过期了", "sign-in expired") }}</div>
+          <div class="title"><span v-redact>{{ addr(e) }}</span> {{ L("登录过期了", "sign-in expired") }}</div>
           <div v-if="lark(e)" class="desc">{{ L("邮箱授权过期或还没授权，在浏览器里重新点一次同意就能继续收信。", "Mail authorization expired or is missing. Approve again in your browser to keep receiving mail.") }}</div>
           <div v-else class="desc">{{ L("Agent Mail 的登录已经过期，用微信重新扫码就能继续收信。", "Your Agent Mail sign-in has expired. Scan again with WeChat to keep receiving mail.") }}</div>
         </template>
         <template v-else-if="isLogin(e)">
-          <div class="title"><span v-redact>{{ e.account }}</span> {{ L("登录不上", "can't sign in") }}</div>
+          <div class="title"><span v-redact>{{ addr(e) }}</span> {{ L("登录不上", "can't sign in") }}</div>
           <div class="desc">{{ L(`保存的${passwordName(e)}已失效或被撤销，换一个新的就能收信。`, `The saved ${passwordName(e)} is invalid or was revoked. Enter a new one to keep receiving mail.`) }}</div>
         </template>
         <template v-else>
-          <div class="title"><span v-redact>{{ e.account }}</span> {{ L("暂时读不到邮件", "can't be read right now") }}</div>
+          <div class="title"><span v-redact>{{ addr(e) }}</span> {{ L("暂时读不到邮件", "can't be read right now") }}</div>
           <div v-report v-redact="hasAddr(e.error)" class="desc selectable">{{ e.error }}</div>
         </template>
         <button v-if="isLogin(e) && !agently(e)" class="link" @click="open[e.account] = !open[e.account]">

@@ -86,6 +86,8 @@ export interface WatcherDeps {
   onFresh: (fresh: MessageSummary[]) => void;
   /** 每轮查完都报一次这一轮收信失败的账号（空数组 = 全部正常），侧栏据此常驻标出坏掉的邮箱 */
   onErrors?: (errors: AccountError[]) => void;
+  /** 账号 key → 界面上显示的地址（飞书别名等），通知里用它 */
+  label?: (account: string) => string;
 }
 
 async function quickCodes(codes: WatcherDeps["codes"]): Promise<CodeMail[]> {
@@ -128,7 +130,8 @@ export function createWatcher(deps: WatcherDeps) {
         loginDown.add(e.account);
         // 窗口在前台时侧栏「!」和顶部提示已经看得到，不再弹系统通知
         if (notifySettings.enabled && !deps.focused()) {
-          await deps.notify({ title: L(`${e.account} 收不到信了`, `Can't fetch mail for ${e.account}`),
+          const who = deps.label?.(e.account) ?? e.account;
+          await deps.notify({ title: L(`${who} 收不到信了`, `Can't fetch mail for ${who}`),
             body: L("登录过期，打开 Wicket 重新授权", "Sign-in expired. Open Wicket to sign in again.") }).catch(() => false);
         }
       }
