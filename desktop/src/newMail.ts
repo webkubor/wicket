@@ -84,6 +84,8 @@ export interface WatcherDeps {
   /** App 窗口在前台：不弹系统通知，只刷新列表 */
   focused: () => boolean;
   onFresh: (fresh: MessageSummary[]) => void;
+  /** 每轮查完都报一次这一轮收信失败的账号（空数组 = 全部正常），侧栏据此常驻标出坏掉的邮箱 */
+  onErrors?: (errors: AccountError[]) => void;
 }
 
 async function quickCodes(codes: WatcherDeps["codes"]): Promise<CodeMail[]> {
@@ -106,6 +108,8 @@ export function createWatcher(deps: WatcherDeps) {
   const unprimed = new Set<string>();
   const retries = new Map<string, number>();
   const seen = new Set<string>();
+  /** 已经提醒过登录过期的账号：同一次过期只提醒一次，恢复后清掉，下次再坏再提醒 */
+  const loginDown = new Set<string>();
   let primed = false;
   let running = false;
   let timer: number | undefined;
@@ -115,7 +119,19 @@ export function createWatcher(deps: WatcherDeps) {
     running = true;
     try {
       const result = await deps.list();
-      const failed = new Set(result.filter(isAccountError).map((r) => r.account));
+      const errors = result.filter(isAccountError);
+      deps.onErrors?.(errors);
+      const failed = new Set(errors.map((r) => r.account));
+      for (const account of loginDown) if (!failed.has(account)) loginDown.delete(account);
+      for (const e of errors) {
+        if (e.reason !== "login" || loginDown.has(e.account)) continue;
+        loginDown.add(e.account);
+        // 窗口在前台时侧栏「!」和顶部提示已经看得到，不再弹系统通知
+        if (notifySettings.enabled && !deps.focused()) {
+          await deps.notify({ title: L(`${e.account} 收不到信了`, `Can't fetch mail for ${e.account}`),
+            body: L("登录过期，打开 Wicket 重新授权", "Sign-in expired. Open Wicket to sign in again.") }).catch(() => false);
+        }
+      }
       const rows = result.filter((m): m is MessageSummary => !isAccountError(m) && !failed.has(m.account));
       // 首轮失败的账号恢复时只建立基线，已成功过的账号保留断网前的记录。
       if (!primed) for (const account of failed) unprimed.add(account);

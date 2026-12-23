@@ -101,6 +101,38 @@ describe("新邮件提醒", () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  it("每轮都报收信失败的账号，恢复后报空", async () => {
+    const bad = { account: "lark@corp.example", error: "飞书 / Lark 邮箱登录过期，请重新授权", reason: "login" as const };
+    const rounds = [[mail("1"), bad], [mail("1")]];
+    let i = 0;
+    const onErrors = vi.fn();
+    const w = createWatcher({ list: async () => rounds[i++], codes: async () => [], notify: async () => {},
+      focused: () => false, onFresh: () => {}, onErrors });
+    await w.tick();
+    expect(onErrors).toHaveBeenLastCalledWith([bad]);
+    await w.tick();
+    expect(onErrors).toHaveBeenLastCalledWith([]);
+  });
+
+  it("登录过期在后台只提醒一次，恢复后再坏再提醒，前台不提醒", async () => {
+    const bad = { account: "lark@corp.example", error: "飞书 / Lark 邮箱登录过期，请重新授权", reason: "login" as const };
+    const other = { account: "imap@corp.example", error: "连接超时" };
+    const rounds = [[mail("1"), bad, other], [mail("1"), bad], [mail("1")], [mail("1"), bad]];
+    let i = 0;
+    let focused = false;
+    const notify = vi.fn(async (_n: Notice) => {});
+    const w = createWatcher({ list: async () => rounds[i++], codes: async () => [], notify, focused: () => focused, onFresh: () => {} });
+    await w.tick();
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify.mock.calls[0][0].title).toContain("lark@corp.example");
+    await w.tick();
+    expect(notify).toHaveBeenCalledTimes(1);
+    await w.tick();
+    focused = true;
+    await w.tick();
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
   it("发件人名字、freshMail 过滤", () => {
     expect(senderName("张三 <a@b.com>")).toBe("张三");
     expect(senderName("<a@b.com>")).toBe("a@b.com");

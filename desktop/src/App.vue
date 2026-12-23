@@ -124,6 +124,10 @@ const codeItems = ref<CodeMail[]>([]);
 /** 「我的回信」：已发送里的回复类邮件 + Agent 代发 / 待确认的回信草稿 */
 const replyItems = ref<MyReply[]>([]);
 const accountErrors = ref<AccountError[]>([]);
+/** 后台每分钟收信时发现的失败账号；侧栏常驻标「!」，不随切换页面丢掉 */
+const watchedErrors = ref<AccountError[]>([]);
+const sidebarErrors = computed(() =>
+  Object.fromEntries([...watchedErrors.value, ...accountErrors.value].map((e) => [e.account, e.error])));
 const listLoading = ref(false);
 const listError = ref("");
 const activeQuery = ref("");
@@ -222,6 +226,7 @@ const mailWatcher = createWatcher({
     return ok;
   },
   focused: appFocused,
+  onErrors: (errors) => { watchedErrors.value = errors; },
   onFresh: (fresh) => {
     // 前台：应用内提醒 + 一声；后台走系统通知，用系统通知音，不再叠一声（fresh 已排除静音账号）
     if (appFocused()) {
@@ -350,6 +355,11 @@ async function loadList(opts: { silent?: boolean } = {}) {
       const keep = failed.length ? items.value.filter((m) => failed.some((a) => a.account === m.account)) : [];
       items.value = [...rows.filter((r): r is MessageSummary => !isAccountError(r)), ...keep];
       accountErrors.value = failed;
+      if (!activeQuery.value && !currentAlias.value) {
+        // 这次刷新覆盖到的账号以这次结果为准：重新授权后马上去掉「!」，不用等后台下一轮
+        const covered = (k: string) => !currentAccount.value || k === currentAccount.value;
+        watchedErrors.value = [...watchedErrors.value.filter((e) => !covered(e.account)), ...failed];
+      }
       if (appFocused() && !activeQuery.value) mailWatcher.markSeen(items.value); // 自己看到的信，后台就不再提醒
       if (!activeQuery.value && view.value.kind === "all") seedAccountViews(items.value);
     }
@@ -946,6 +956,7 @@ async function onAgentMailDone(email: string, relogin: boolean) {
   else loadList();
   loadStats();
   loadCodes();
+  void mailWatcher.tick();
 }
 
 function onAccountAction(kind: AccountAction, a: Account) {
@@ -1368,7 +1379,7 @@ onBeforeUnmount(() => {
       :error="accountsError"
       :tag-index="tagIndex"
       :account-dot="accountDot"
-      :account-errors="Object.fromEntries(accountErrors.map((e) => [e.account, e.error]))"
+      :account-errors="sidebarErrors"
       :code-count="recentCodes.length"
       :gate-count="gateCount"
       :gate-fresh="gateFresh"
