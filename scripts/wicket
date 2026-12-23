@@ -1461,7 +1461,9 @@ def run_lark(args: list[str], profile: str | None = None, timeout: int = 60, use
     if isinstance(payload, dict) and payload.get("ok") is False:
         err = payload.get("error") or {}
         kind, sub, msg = str(err.get("type") or ""), str(err.get("subtype") or ""), str(err.get("message") or "")
-        if kind == "authorization" or sub in ("missing_scope", "token_expired", "invalid_token", "not_logged_in"):
+        # lark-cli 1.0.x 令牌丢了报 authentication / token_missing，旧版报 authorization；都算要重新授权
+        if kind in ("authorization", "authentication") or sub in (
+                "missing_scope", "token_expired", "token_missing", "invalid_token", "not_logged_in"):
             raise WicketError(LARK_LOGIN_EXPIRED)
         raise WicketError(f"飞书 / Lark 报错：{msg or kind or '未知原因'}")
     if isinstance(payload, dict) and payload.get("ok") is True and "data" in payload:

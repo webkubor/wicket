@@ -71,7 +71,7 @@ type LarkMock = { profile: string; brand: "feishu" | "lark"; user: string; email
 let larkState: LarkMock[] | null = null;
 function larkNow(): LarkMock[] {
   larkState ??= [
-    { profile: "cn-corp", brand: "feishu", user: "张三", email: "zhangsan@corp.example.cn", ready: true, signed: true, connected: false, loginAt: 0 },
+    { profile: "cn-corp", brand: "feishu", user: "张三", email: "zhangsan@corp.example.cn", ready: true, signed: true, connected: params().get("lark") === "connected", loginAt: 0 },
     { profile: "global-corp", brand: "lark", user: "zhang", email: "zhang@corp.example.com", ready: false, signed: true, connected: false, loginAt: 0 },
     { profile: "old-team", brand: "feishu", user: "张三", email: "zs@old.example.cn", ready: false, signed: false, connected: false, loginAt: 0, review: true },
     { profile: "personal", brand: "feishu", user: "张三", email: "", ready: true, signed: true, connected: false, loginAt: 0, noMailbox: true },
@@ -502,13 +502,15 @@ function handle(args: string[], stdin?: string): unknown {
     case "accounts":
       return accountsNow().map(({ total: _t, ...a }) => a);
     case "list": {
-      // ?authfail=<邮箱>：模拟这个邮箱的密码失效，看「登录不上 → 更换密码」提示
+      // ?authfail=<邮箱>[,<邮箱>]：模拟这些邮箱登录失效，看「登录不上 → 更换密码 / 重新授权」提示；?lark=connected 让飞书邮箱一开始就接好
       const via = opt(args, "--alias");
-      const bad = agentlyNow().expired ? AGENTLY : params().get("authfail");
+      const bad = agentlyNow().expired ? [AGENTLY] : (params().get("authfail") ?? "").split(",").filter(Boolean);
       const ks = keys(account ?? aliasTarget(via));
-      const errs = ks.filter((k) => k === bad).map((k) => ({ account: k, reason: "login",
-        error: k === AGENTLY ? "Agent Mail 登录过期，请重新登录" : `${k} 登录失败：[AUTHENTICATIONFAILED] Invalid credentials (Failure)` }));
-      return [...errs, ...byDate(ks.filter((k) => k !== bad).flatMap((k) =>
+      const lark = new Set(larkAccounts().map((a) => a.key));
+      const errs = ks.filter((k) => bad.includes(k)).map((k) => ({ account: k, reason: "login",
+        error: k === AGENTLY ? "Agent Mail 登录过期，请重新登录" : lark.has(k) ? "飞书 / Lark 邮箱登录过期，请重新授权"
+          : `${k} 登录失败：[AUTHENTICATIONFAILED] Invalid credentials (Failure)` }));
+      return [...errs, ...byDate(ks.filter((k) => !bad.includes(k)).flatMap((k) =>
         of(k).map((m, i) => [m, i] as const).filter(([m]) => !via || viaAlias(m, via)).slice(0, limit).map(([m, i]) => summary(m, i))))];
     }
     case "search": {

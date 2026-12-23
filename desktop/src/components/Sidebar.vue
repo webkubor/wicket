@@ -22,6 +22,8 @@ const props = defineProps<{
   loading: boolean;
   error: string;
   tagIndex: (account: string) => number;
+  /** 这次收信失败的账号（key → 报错原文），账号行上标一个「!」，不用翻到收件箱顶部才知道 */
+  accountErrors?: Record<string, string>;
   /** 同一服务商有多个账号时返回账号色，用来在标识角上区分 */
   accountDot: (account: string) => string | undefined;
   /** 最近的验证码邮件数 */
@@ -243,16 +245,17 @@ const isActive = (v: View) =>
         >
           <button
             class="item account"
-            :class="{ active: isActive({ kind: 'account', account: a.key }) }"
+            :class="{ active: isActive({ kind: 'account', account: a.key }), failed: !!accountErrors?.[a.key] }"
             :aria-current="isActive({ kind: 'account', account: a.key }) ? 'page' : undefined"
-            :title="redacted ? providerLabel(a.provider) : `${providerLabel(a.provider)} · ${a.display_email ?? a.email}`"
+            :title="(redacted ? providerLabel(a.provider) : `${providerLabel(a.provider)} · ${a.display_email ?? a.email}`) + (accountErrors?.[a.key] ? `\n${accountErrors[a.key]}` : '')"
             @click="emit('select', { kind: 'account', account: a.key })"
           >
             <ProviderLogo :provider="a.provider" :size="18" :dot="accountDot(a.key)" />
             <span v-redact class="name">
               <span class="local">{{ (a.display_email ?? a.email).split("@")[0] }}</span><span class="domain">@{{ (a.display_email ?? a.email).split("@")[1] }}</span>
             </span>
-            <span v-if="stats[a.key]?.unread" class="badge" :aria-label="L(`${stats[a.key].unread_capped ? '至少 ' : ''}${stats[a.key].unread} 封未读`, `${stats[a.key].unread_capped ? 'At least ' : ''}${stats[a.key].unread} unread`)">{{ unreadText(stats[a.key]) }}</span>
+            <span v-if="accountErrors?.[a.key]" class="badge fail" :aria-label="L(`收信失败：${accountErrors[a.key]}`, `Can't fetch mail: ${accountErrors[a.key]}`)">!</span>
+            <span v-else-if="stats[a.key]?.unread" class="badge" :aria-label="L(`${stats[a.key].unread_capped ? '至少 ' : ''}${stats[a.key].unread} 封未读`, `${stats[a.key].unread_capped ? 'At least ' : ''}${stats[a.key].unread} unread`)">{{ unreadText(stats[a.key]) }}</span>
           </button>
           <button class="icon more" :aria-label="L(`${a.display_email ?? a.email} 的更多操作`, `More actions for ${a.display_email ?? a.email}`)" aria-haspopup="menu" @click="openMenu(a, $event)">
             <Icon name="more" :size="14" />
@@ -404,6 +407,8 @@ const isActive = (v: View) =>
 .agent-stack > :not(:first-child) { margin-left: -5px; }
 .stack-more { margin-left: 3px !important; font-size: 10.5px; font-weight: 600; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .account .domain { color: var(--text-3); }
+.account.failed .name { color: var(--text-3); }
+.badge.fail { background: var(--error); color: #fff; font-weight: 700; min-width: 16px; text-align: center; }
 .row { position: relative; }
 .row .more { position: absolute; right: 4px; top: 4px; width: 24px; height: 24px; opacity: 0; }
 .row:hover .more, .row.menu-open .more, .row .more:focus-visible { opacity: 1; }

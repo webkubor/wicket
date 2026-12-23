@@ -1368,6 +1368,7 @@ onBeforeUnmount(() => {
       :error="accountsError"
       :tag-index="tagIndex"
       :account-dot="accountDot"
+      :account-errors="Object.fromEntries(accountErrors.map((e) => [e.account, e.error]))"
       :code-count="recentCodes.length"
       :gate-count="gateCount"
       :gate-fresh="gateFresh"

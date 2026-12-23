@@ -54,6 +54,8 @@ if args[:2] == ["auth", "login"]:
     sys.exit(0)
 if os.environ.get("FAKE_LARK_MODE") == "expired":
     fail("authorization", "missing required scope(s)", "missing_scope")
+if os.environ.get("FAKE_LARK_MODE") == "token_missing":
+    fail("authentication", "need_user_authorization", "token_missing")
 if args[:3] == ["mail", "user_mailboxes", "profile"] and os.environ.get("FAKE_LARK_MODE") == "nomail":
     ok({"primary_email_address": "", "not_found_reason": "mailbox address not found"})
 if args[:3] == ["mail", "user_mailboxes", "profile"]:
@@ -302,6 +304,16 @@ class LarkMailTests(unittest.TestCase):
         with self.assertRaises(self.mc.WicketError) as ctx:
             self.mc.lark_list(acc)
         self.assertEqual(str(ctx.exception), self.mc.LARK_LOGIN_EXPIRED)
+
+    def test_missing_token_also_says_reauthorize_and_marks_login(self):
+        # lark-cli 1.0.x：钥匙串里没令牌时报 authentication / token_missing，界面要据此给重新授权
+        self.connect()
+        acc = self.mc.lark_accounts()[0]
+        os.environ["FAKE_LARK_MODE"] = "token_missing"
+        with self.assertRaises(self.mc.WicketError) as ctx:
+            self.mc.lark_list(acc)
+        self.assertEqual(str(ctx.exception), self.mc.LARK_LOGIN_EXPIRED)
+        self.assertEqual(self.mc.account_error(acc, ctx.exception).get("reason"), "login")
 
     def test_login_asks_only_mail_scopes_and_returns_link(self):
         out = self.mc.lark_login("global-corp")
