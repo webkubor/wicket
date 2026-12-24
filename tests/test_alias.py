@@ -331,6 +331,20 @@ class AgentMailTests(unittest.TestCase):
         self.assertEqual([sent[i + 1] for i, v in enumerate(sent) if v == "--cc"], ["c@x.com"])
         self.assertIn("--confirmed", sent)
 
+    def test_send_hands_attachments_over_as_relative_paths_and_cleans_up(self):
+        seen = {}
+
+        def fake(args, timeout=60, cwd=None):
+            paths = [args[i + 1] for i, v in enumerate(args) if v == "--attachment"]
+            seen.update(cwd=cwd, paths=paths, data=[(Path(cwd) / p).read_bytes() for p in paths])
+            return {"queued": True}
+        with patch.object(self.mc, "run_agently", fake):
+            self.mc.agently_send("bot@agent.qq.com", "a@x.com", None, "hi", "body",
+                                 [{"name": "同名.txt", "data": b"1"}, {"name": "同名.txt", "data": b"2"}])
+        self.assertEqual(seen["data"], [b"1", b"2"])
+        self.assertTrue(all(not p.startswith("/") for p in seen["paths"]))
+        self.assertFalse(Path(seen["cwd"]).exists())
+
     def test_send_that_stays_pending_is_an_error_not_success(self):
         with patch.dict(os.environ, {"FAKE_AGENTLY_MODE": "pending"}):
             with self.assertRaises(self.mc.WicketError) as ctx:

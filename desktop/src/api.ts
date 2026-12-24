@@ -9,6 +9,12 @@ import type {
 
 import { recordCommand, setSubmitter } from "./feedback";
 
+export interface SendExtras {
+  in_reply_to?: string;
+  references?: string;
+  attachments?: { name: string; type: string; data: string }[];
+}
+
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 /** stdin：交给子进程标准输入的内容（account add 的密码、totp add 的密钥/链接，都不能放进 args）。 */
@@ -77,11 +83,14 @@ export const wicket = {
   codes: (limit = 5) => run<(CodeMail | AccountError)[]>(["codes", "--json", "--limit", String(limit)]),
   /** 我的回信：各账号已发送里的回复类邮件 + Agent 代发 / 待确认的回信草稿。 */
   replies: (limit = 50) => run<(MyReply | AccountError)[]>(["replies", "--json", "--limit", String(limit)]),
-  send: (d: { from: string; to: string; cc: string; subject: string; body: string }, confirm: boolean) => {
+  /** extras：回的是哪封信、附件内容。只在真正发送时走标准输入，不进命令参数。 */
+  send: (d: { from: string; to: string; cc: string; subject: string; body: string }, confirm: boolean, extras?: SendExtras) => {
     const args = ["send", "--json", "--from", d.from, "--to", d.to, "--subject", d.subject, "--body", d.body];
     if (d.cc.trim()) args.push("--cc", d.cc);
-    if (confirm) args.push("--yes");
-    return run<SendResult>(args);
+    if (!confirm) return run<SendResult>(args);
+    args.push("--yes");
+    if (!extras?.in_reply_to && !extras?.attachments?.length) return run<SendResult>(args);
+    return run<SendResult>([...args, "--extras-stdin"], JSON.stringify(extras));
   },
 };
 

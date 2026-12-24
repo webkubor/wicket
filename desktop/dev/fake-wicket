@@ -288,6 +288,11 @@ def cmd_send(a, data, state):
                "html": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"generator\" content=\"Wicket\"></head><body><div>"
                        + html.escape(body).replace("\n", "<br>") + "</div></body></html>"}
         return out if is_agently(a.sender) else out | {"smtp": f"smtp.{a.sender.split('@')[1]}:465"}
+    if a.extras_stdin:
+        try:
+            json.loads(sys.stdin.read())
+        except ValueError:
+            raise Fail("附件或回信信息的格式不对，没有发送") from None
     return {"ok": True}
 
 
@@ -1305,6 +1310,7 @@ def parser():
     sp.add_argument("--from", dest="sender", required=True); sp.add_argument("--to", required=True)
     sp.add_argument("--cc"); sp.add_argument("--subject", required=True)
     sp.add_argument("--body"); sp.add_argument("--body-file"); sp.add_argument("--yes", action="store_true")
+    sp.add_argument("--extras-stdin", action="store_true")
 
     gp = sub.add_parser("gate")
     gp.set_defaults(func=cmd_gate)

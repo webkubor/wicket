@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import email as email_lib
 import hashlib
 import imaplib
@@ -1306,7 +1307,8 @@ def agently_stats(acc: dict, folder: str = "INBOX") -> dict:
             "unread": unread, "unread_capped": capped}
 
 
-def agently_send(sender: str, to: str, cc: str | None, subject: str, body: str) -> None:
+def agently_send(sender: str, to: str, cc: str | None, subject: str, body: str,
+                 attachments: list[dict] | None = None) -> None:
     # 自己排好版再交给它，不让它猜格式：两条通道发出去的样子一致
     args = ["message", "+send", "--subject", subject, "--body", render_mail_html(body), "--body-format", "html"]
     for addr in [a.strip() for a in re.split(r"[,;]", to) if a.strip()]:
@@ -1314,7 +1316,10 @@ def agently_send(sender: str, to: str, cc: str | None, subject: str, body: str) 
     for addr in [a.strip() for a in re.split(r"[,;]", cc or "") if a.strip()]:
         args += ["--cc", addr]
     # agently-cli 默认只返回「待确认」并不发出；Wicket 这边用户已经确认过（--yes / 界面里点了发送），所以带 --confirmed。
-    data = run_agently([*args, "--confirmed"], timeout=120)
+    with _attachment_dir(attachments) as (cwd, paths):
+        for path in paths:
+            args += ["--attachment", path]
+        data = run_agently([*args, "--confirmed"], timeout=240 if paths else 120, **({"cwd": cwd} if cwd else {}))
     if data.get("confirmation_required") or not data.get("queued"):
         raise WicketError("Agent Mail 没有把这封信发出去（它还在等确认），请稍后重试")
 
@@ -1430,7 +1435,7 @@ def _lark_profile(profile: str) -> str:
     return profile
 
 
-def run_lark(args: list[str], profile: str | None = None, timeout: int = 60, user: bool = True):
+def run_lark(args: list[str], profile: str | None = None, timeout: int = 60, user: bool = True, cwd: str | None = None):
     """跑一条 lark-cli 命令，返回它的结果（有 data 包一层就拆掉）。失败统一成 WicketError。"""
     binary = lark_bin()
     if not binary:
@@ -1441,7 +1446,7 @@ def run_lark(args: list[str], profile: str | None = None, timeout: int = 60, use
     if profile:
         argv += ["--profile", _lark_profile(profile)]
     try:
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, cwd=cwd,
                               env=_agently_env(), stdin=subprocess.DEVNULL, check=False)
     except subprocess.TimeoutExpired:
         raise WicketError(f"飞书 / Lark 命令行没有响应（{timeout} 秒）") from None
@@ -1846,13 +1851,17 @@ def lark_mark(acc: dict, uid: str, read: bool) -> dict:
     return {"ok": True, "already": False, "read": read}
 
 
-def lark_send(acc: dict, to: str, cc: str | None, subject: str, body: str) -> None:
+def lark_send(acc: dict, to: str, cc: str | None, subject: str, body: str,
+              attachments: list[dict] | None = None) -> None:
     args = ["mail", "+send", "--subject", subject, "--body", render_mail_html(body), "--confirm-send"]
     for addr in [a.strip() for a in re.split(r"[,;]", to) if a.strip()]:
         args += ["--to", addr]
     for addr in [a.strip() for a in re.split(r"[,;]", cc or "") if a.strip()]:
         args += ["--cc", addr]
-    data = run_lark(args, acc["lark_profile"], timeout=120) or {}
+    with _attachment_dir(attachments) as (cwd, paths):
+        for path in paths:
+            args += ["--attach", path]
+        data = run_lark(args, acc["lark_profile"], timeout=240 if paths else 120, **({"cwd": cwd} if cwd else {})) or {}
     if data.get("automation_send_disable_reason"):
         raise WicketError(f"邮箱设置拦下了这封信：{data['automation_send_disable_reason']}")
     if not data.get("message_id"):
@@ -2153,6 +2162,10 @@ def _imap_read(acc: dict, uid: str, folder: str = "INBOX") -> dict:
         "html": markup,
         "codes": extract_codes(text),
         "alias": alias_of(header_addresses(msg.get("To"), msg.get("Cc")), load_aliases(acc["key"])),
+        # 回信用：回到对方指定的地址，并让对方的邮箱把回信归到同一串
+        "reply_to": ", ".join(header_addresses(msg.get("Reply-To"))),
+        "message_id": " ".join(_message_ids(msg.get("Message-ID"))[:1]),
+        "references": " ".join(_message_ids(msg.get("References")) or _message_ids(msg.get("In-Reply-To"))[:1]),
     }
 
 
@@ -2225,6 +2238,99 @@ def imap_codes(acc: dict, query, limit: int, folder: str = "INBOX") -> list[dict
             "sender": row["sender"], "subject": row["subject"], "codes": mail["codes"],
         })
     return items
+
+
+_MESSAGE_ID_RE = re.compile(r"<[^<>\s]{1,900}>")
+
+
+def _message_ids(value) -> list[str]:
+    """从信头里取出 <…> 形式的邮件号；别的内容一律丢掉，免得换行之类混进要发出的信头。"""
+    ids = _MESSAGE_ID_RE.findall(str(value or ""))
+    return [i for i in ids if i.isascii() and i.isprintable()]
+
+
+class _IdHeader(str):
+    """In-Reply-To / References。标准库折行时会把超长邮件号编码成 =?utf-8?…?=，对方就认不出是哪封了；这里一行一个原样写。"""
+    name = ""
+
+    def fold(self, *, policy) -> str:
+        return f"{self.name}: " + (policy.linesep + " ").join(self.split()) + policy.linesep
+
+
+def _id_header(name: str, ids: list[str]) -> _IdHeader:
+    value = _IdHeader(" ".join(ids))
+    value.name = name
+    return value
+
+
+SEND_ATTACHMENTS_MAX = 20 * 1024 * 1024  # 附件合计；编码后约 27 MB，再大多数邮箱都会拒收
+
+
+def read_send_extras(raw: str) -> dict:
+    """解析 send --extras-stdin 的 JSON：回的是哪封信（in_reply_to / references）和附件内容（base64）。"""
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError
+        files, total = [], 0
+        for item in data.get("attachments") or []:
+            content = base64.b64decode(item["data"], validate=True)
+            total += len(content)
+            # 只留文件名本身：去掉路径、控制字符，不能以点或横线开头
+            name = re.sub(r"[\x00-\x1f\x7f]", "", str(item.get("name") or "")).replace("\\", "/").split("/")[-1]
+            name = name.strip().lstrip(".-")
+            while len(name.encode("utf-8")) > 200:
+                stem, dot, ext = name.rpartition(".")
+                name = f"{stem[:-1]}.{ext}" if dot and len(stem) > 1 and len(ext) < 12 else name[:-1]
+            mime = str(item.get("type") or "").lower()
+            if not re.fullmatch(r"[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*", mime) or mime.startswith(("multipart/", "message/")):
+                mime = "application/octet-stream"
+            files.append({"name": name or "attachment", "type": mime, "data": content})
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise WicketError("附件或回信信息的格式不对，没有发送") from None
+    if total > SEND_ATTACHMENTS_MAX:
+        raise WicketError(f"附件合计不能超过 {SEND_ATTACHMENTS_MAX // 1024 // 1024} MB")
+    parent = _message_ids(data.get("in_reply_to"))[:1]
+    refs = [i for i in _message_ids(data.get("references")) if i not in parent]
+    # 串太长时留开头那封和最近几封
+    if len(refs) > 20:
+        refs = refs[:1] + refs[-19:]
+    return {"in_reply_to": parent, "references": refs + parent if parent else [], "attachments": files}
+
+
+def build_message(sender: str, to: str, cc: str | None, subject: str, body: str, extras: dict | None = None) -> EmailMessage:
+    extras = extras or {}
+    message = EmailMessage()
+    message["From"] = sender
+    message["To"] = to
+    if cc:
+        message["Cc"] = cc
+    message["Subject"] = subject
+    if extras.get("in_reply_to"):
+        message["In-Reply-To"] = _id_header("In-Reply-To", extras["in_reply_to"])
+        message["References"] = _id_header("References", extras["references"])
+    message.set_content(body)  # 纯文本一份：只认纯文本的客户端照样能读
+    message.add_alternative(render_mail_html(body), subtype="html")
+    for item in extras.get("attachments") or []:
+        maintype, subtype = item["type"].split("/", 1)
+        message.add_attachment(item["data"], maintype=maintype, subtype=subtype, filename=item["name"])
+    return message
+
+
+@contextlib.contextmanager
+def _attachment_dir(attachments: list[dict] | None):
+    """官方命令行只收当前目录下的相对路径：把附件写进临时目录，发完就删。给出 (目录, 相对路径列表)。"""
+    if not attachments:
+        yield None, []
+        return
+    with tempfile.TemporaryDirectory(prefix="wicket-send-") as temp:
+        paths = []
+        for n, item in enumerate(attachments):
+            folder = Path(temp) / str(n)  # 各放一个子目录，同名附件不会互相覆盖
+            folder.mkdir()
+            (folder / item["name"]).write_bytes(item["data"])
+            paths.append(f"./{n}/{item['name']}")
+        yield temp, paths
 
 
 def imap_send(acc: dict, message: EmailMessage) -> None:
@@ -3738,6 +3844,8 @@ def cmd_send(args: argparse.Namespace) -> int:
         body = Path(args.body_file).read_text(encoding="utf-8")
     if not body:
         raise WicketError("必须提供 --body 或 --body-file")
+    extras = read_send_extras(sys.stdin.read()) if getattr(args, "extras_stdin", False) else {}
+    files = extras.get("attachments") or []
     imap_acc = None
     if "imap" in enabled_channels():
         imap_acc = next((a for a in collect_imap_only() if a["email"].lower() == args.sender.lower()), None)
@@ -3765,14 +3873,7 @@ def cmd_send(args: argparse.Namespace) -> int:
         print("确认发送请加 --yes 重跑同一条命令。")
         return 0
     if imap_acc:
-        message = EmailMessage()
-        message["From"] = args.sender
-        message["To"] = args.to
-        if args.cc:
-            message["Cc"] = args.cc
-        message["Subject"] = args.subject
-        message.set_content(body)  # 纯文本一份：只认纯文本的客户端照样能读
-        message.add_alternative(render_mail_html(body), subtype="html")
+        message = build_message(args.sender, args.to, args.cc, args.subject, body, extras)
         imap_send(imap_acc, message)
         if args.json:
             print(json.dumps({"ok": True}, ensure_ascii=False))
@@ -3780,14 +3881,14 @@ def cmd_send(args: argparse.Namespace) -> int:
             print("SMTP 服务器已接收邮件。")
         return 0
     if agent_acc:
-        agently_send(args.sender, args.to, args.cc, args.subject, body)
+        agently_send(args.sender, args.to, args.cc, args.subject, body, files)
         if args.json:
             print(json.dumps({"ok": True}, ensure_ascii=False))
         else:
             print("Agent Mail 已接收邮件。")
         return 0
     if lark_acc:
-        lark_send(lark_acc, args.to, args.cc, args.subject, body)
+        lark_send(lark_acc, args.to, args.cc, args.subject, body, files)
         if args.json:
             print(json.dumps({"ok": True}, ensure_ascii=False))
         else:
@@ -3795,6 +3896,8 @@ def cmd_send(args: argparse.Namespace) -> int:
         return 0
     backend = os.getenv("WICKET_SEND_BACKEND")
     if backend:
+        if files:
+            raise WicketError("自定义发送程序暂不支持附件，没有发送")
         try:
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".html") as content:
                 content.write(render_mail_html(body))
@@ -3811,14 +3914,7 @@ def cmd_send(args: argparse.Namespace) -> int:
     if not host:
         raise WicketError("请设置 WICKET_SMTP_HOST")
     try:
-        message = EmailMessage()
-        message["From"] = args.sender
-        message["To"] = args.to
-        if args.cc:
-            message["Cc"] = args.cc
-        message["Subject"] = args.subject
-        message.set_content(body)
-        message.add_alternative(render_mail_html(body), subtype="html")
+        message = build_message(args.sender, args.to, args.cc, args.subject, body, extras)
         port = int(os.getenv("WICKET_SMTP_PORT", "465"))
         context = ssl.create_default_context()
         with smtplib.SMTP_SSL(host, port, timeout=180, context=context) as smtp:
@@ -3978,6 +4074,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--subject", required=True)
     p.add_argument("--body")
     p.add_argument("--body-file")
+    p.add_argument("--extras-stdin", action="store_true",
+                   help="从标准输入读 JSON：in_reply_to、references、attachments（name、type、base64 的 data）")
     p.add_argument("--yes", action="store_true", help="确认发送")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_send)

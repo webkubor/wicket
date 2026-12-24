@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 内联 SVG 图标，统一 16 网格、1.5 线宽、继承文字颜色。装饰性，朗读交给外层按钮的 aria-label。
 export type IconName =
-  | "clip" | "compose" | "search" | "refresh" | "reply" | "forward" | "markRead" | "markUnread" | "copy" | "up" | "down"
+  | "clip" | "compose" | "search" | "refresh" | "reply" | "replyAll" | "forward" | "markRead" | "markUnread" | "copy" | "up" | "down"
   | "inbox" | "key" | "shield" | "plus" | "more" | "close" | "command" | "check" | "at" | "chevron" | "palette"
   | "authenticator" | "eye" | "eyeOff" | "scan" | "image" | "import" | "digest" | "trash" | "send" | "route" | "lang" | "star" | "bell" | "flask" | "sidebar" | "camera" | "sound" | "soundOff" | "play";
 
@@ -13,6 +13,7 @@ const PATHS: Record<IconName, string> = {
   search: "M7 11.5a4.5 4.5 0 100-9 4.5 4.5 0 000 9zM10.4 10.4L14 14",
   refresh: "M13.5 8a5.5 5.5 0 11-1.6-3.9M13.5 2.5v3h-3",
   reply: "M6.5 3.5L2.5 7.5l4 4M2.8 7.5h6.7c2.5 0 4 1.6 4 4.5",
+  replyAll: "M5.2 3.5l-4 4 4 4M8.8 3.5l-4 4 4 4M5.1 7.5h5.2c2.3 0 3.7 1.6 3.7 4.5",
   forward: "M9.5 3.5l4 4-4 4M13.2 7.5H6.5c-2.5 0-4 1.6-4 4.5",
   markRead: "M2 6.2L8 2.5l6 3.7V13a1 1 0 01-1 1H3a1 1 0 01-1-1zM2.3 6.5L8 10l5.7-3.5",
   markUnread: "M2 4.5h7M2 4.5v8a1 1 0 001 1h10a1 1 0 001-1V8M2.3 4.8L8 9l2.2-1.6M13 6.5a2 2 0 100-4 2 2 0 000 4z",

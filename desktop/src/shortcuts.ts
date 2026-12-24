@@ -7,6 +7,7 @@ export const KEYS = {
   search: "/",
   help: "?",
   reply: "R",
+  replyAll: "A",
   forward: "F",
   toggleRead: "U",
   copyCode: "C",
@@ -51,6 +52,7 @@ export const shortcutGroups = (): { title: string; items: { keys: string[]; labe
     title: L("正在看的邮件", "Open message"),
     items: [
       { keys: ["R"], label: L("回复", "Reply") },
+      { keys: ["A"], label: L("回复全部", "Reply all") },
       { keys: ["F"], label: L("转发", "Forward") },
       { keys: ["U"], label: L("标为已读 / 未读", "Mark as read / unread") },
       { keys: ["C"], label: L("复制验证码", "Copy code") },

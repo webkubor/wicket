@@ -38,7 +38,7 @@ import ProviderLogo from "./components/ProviderLogo.vue";
 import Atmosphere from "./components/Atmosphere.vue";
 import { initSenderLogos, noteSenders } from "./senderLogos";
 import { sparkle } from "./fx/sparkle";
-import { forwardDraft, replyDraft, type DraftInit } from "./draft";
+import { canReplyAll, forwardDraft, replyDraft, type DraftInit } from "./draft";
 import type { AccountAction, TestMailAction } from "./components/Sidebar.vue";
 import {
   isAccountError, isAgently, isLark, type Account, type AccountAddResult, type AccountError, type Alias, type CodeMail, type GateAgent, type GateAgents, type GateStatus,
@@ -745,8 +745,20 @@ function startCompose(init: DraftInit | null = null) {
   composeInit.value = init;
   composing.value = true;
 }
-function reply() {
-  if (detail.value && !detailLoading.value) startCompose(replyDraft(detail.value));
+/** 收这封信的邮箱自己的地址（含别名和转发地址）：回复全部时不写给自己 */
+const ownAddresses = computed(() => {
+  const a = detail.value && accountOf(detail.value.account);
+  return a ? [a.email, a.display_email ?? "", ...aliases.value.filter((x) => x.target === a.email || x.target === a.key).map((x) => x.address)] : [];
+});
+const replyAllable = computed(() => !!detail.value && !detailLoading.value && canReplyAll(detail.value, ownAddresses.value));
+function reply(all = false) {
+  if (detail.value && !detailLoading.value) startCompose(replyDraft(detail.value, all, ownAddresses.value));
+}
+function draftKept(mode: DraftInit["mode"], fileCount: number) {
+  const where = mode === "new" ? L("下次点「写信」接着写", "Compose again to pick it up")
+    : mode === "reply" ? L("下次回复这封信时接着写", "reply to this message again to pick it up")
+    : L("下次转发这封信时接着写", "forward this message again to pick it up");
+  showToast(L(`没写完的内容已存在本机，${where}`, `Draft kept on this Mac; ${where}`) + (fileCount ? L("。附件要重新添加", ". Attachments need adding again") : ""));
 }
 function forward() {
   if (detail.value && !detailLoading.value) startCompose(forwardDraft(detail.value));
@@ -873,6 +885,9 @@ function onKeydown(e: KeyboardEvent) {
   } else if (key === "r" && detail.value) {
     e.preventDefault();
     reply();
+  } else if (key === "a" && replyAllable.value) {
+    e.preventDefault();
+    reply(true);
   } else if (key === "f" && detail.value) {
     e.preventDefault();
     forward();
@@ -1568,7 +1583,9 @@ onBeforeUnmount(() => {
       :copied-code="copiedCode"
       @retry="opened && openMessage(opened)"
       @mark="mark"
-      @reply="reply"
+      :can-reply-all="replyAllable"
+      @reply="reply()"
+      @reply-all="reply(true)"
       @forward="forward"
       @prev="openAdjacent(-1)"
       @next="openAdjacent(1)"
@@ -1585,6 +1602,7 @@ onBeforeUnmount(() => {
       :default-from="currentAccount"
       :init="composeInit"
       @close="closeCompose"
+      @kept="draftKept"
       @sent="(to) => { play('sent'); showToast(L(`已发送给 ${to}`, `Sent to ${to}`)); }"
     />
     <ShortcutPanel v-if="showKeys" @close="showKeys = false" />

@@ -537,7 +537,8 @@ function handle(args: string[], stdin?: string): unknown {
         return d;
       }
       return { account: m.account, channel: m.account === AGENTLY ? "agently" : "imap", uid: m.uid, folder: "INBOX", subject: m.subject, attachments: sampleFiles(m.uid),
-        sender: m.sender, to: m.to, cc: m.cc, date: m.date, body: m.body, html: m.html, codes: m.codes, alias: aliasOf(m) };
+        sender: m.sender, to: m.to, cc: m.cc, date: m.date, body: m.body, html: m.html, codes: m.codes, alias: aliasOf(m),
+        ...(m.account === AGENTLY ? {} : { reply_to: "", message_id: `<${m.uid}@example.com>`, references: "" }) };
     }
     case "mark": {
       const m = find(args);
@@ -581,6 +582,8 @@ function handle(args: string[], stdin?: string): unknown {
               .replace(/\*\*(\S.*?\S|\S)\*\*/g, "<strong>$1</strong>").replace(/\n/g, "<br>")}</div></body></html>`,
           ...(from === AGENTLY ? {} : { smtp: `smtp.${from.split("@")[1]}:465` }) };
       }
+      // 预览里核对用：最后一次真正发出的内容
+      (window as unknown as { __wicketSent?: unknown }).__wicketSent = { args, extras: args.includes("--extras-stdin") ? JSON.parse(stdin || "{}") : null };
       return { ok: true };
     }
     default:

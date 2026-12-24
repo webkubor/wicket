@@ -204,6 +204,11 @@ export interface MessageDetail {
   html: string;
   codes: string[];
   alias?: string;
+  /** 对方指定的回信地址（Reply-To），没有就是空 */
+  reply_to?: string;
+  /** 这封信和它所在邮件串的编号，回信时带上，对方那边才会归到同一串 */
+  message_id?: string;
+  references?: string;
 }
 
 export interface Stats {

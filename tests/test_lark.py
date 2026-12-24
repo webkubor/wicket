@@ -297,6 +297,13 @@ class LarkMailTests(unittest.TestCase):
         self.assertIn("--confirm-send", last)
         self.assertEqual([last[i + 1] for i, a in enumerate(last) if a == "--to"], ["a@x.com", "b@y.com"])
 
+    def test_send_passes_attachments_as_relative_paths(self):
+        self.connect()
+        acc = self.mc.lark_accounts()[0]
+        self.mc.lark_send(acc, "a@x.com", None, "Hi", "hello", [{"name": "报价.pdf", "data": b"x"}])
+        last = self.calls()[-1]
+        self.assertEqual(last[last.index("--attach") + 1], "./0/报价.pdf")
+
     def test_expired_login_says_reauthorize(self):
         self.connect()
         acc = self.mc.lark_accounts()[0]

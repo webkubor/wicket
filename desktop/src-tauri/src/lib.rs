@@ -37,6 +37,8 @@ const ALLOWED: &[&str] = &[
     "accounts", "library", "list", "search", "read", "replies", "mark", "stats", "codes", "send", "gate", "account", "totp", "digest", "alias", "contacts", "feedback", "testmail",
 ];
 const TIMEOUT: Duration = Duration::from_secs(120);
+/// 发信可能带附件，上传慢；太早杀掉会分不清到底发没发出去
+const SEND_TIMEOUT: Duration = Duration::from_secs(300);
 /// App 里那份 CLI 用系统自带的 python3 跑（Dock 打开的 App 拿不到 Homebrew 的 PATH）。
 const SYSTEM_PYTHON: &str = "/usr/bin/python3";
 
@@ -158,7 +160,8 @@ fn run_blocking(args: Vec<String>, stdin: Option<String>) -> Result<String, Stri
         s
     });
 
-    let deadline = Instant::now() + TIMEOUT;
+    let limit = if args[0] == "send" { SEND_TIMEOUT } else { TIMEOUT };
+    let deadline = Instant::now() + limit;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -168,7 +171,7 @@ fn run_blocking(args: Vec<String>, stdin: Option<String>) -> Result<String, Stri
                 return Err(format!(
                     "错误: wicket {} 超过 {} 秒没有返回，已终止",
                     args[0],
-                    TIMEOUT.as_secs()
+                    limit.as_secs()
                 ));
             }
             Ok(None) => thread::sleep(Duration::from_millis(40)),

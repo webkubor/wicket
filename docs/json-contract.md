@@ -47,6 +47,8 @@ imap 通道的 `list` / `search` 每行另有 `to`（收件地址）和 `alias`�
  "body": "纯文本正文", "html": "<p>原始 HTML，可能为空</p>", "codes": ["482913"]}
 ```
 
+IMAP 账号另有回信要用的 `reply_to`（对方指定的回信地址）、`message_id`、`references`，没有就是空字符串。
+
 `codes` 是从正文里提取到的验证码，没有就是空数组。读信**不会**自动标记已读。
 
 ## mark
@@ -94,6 +96,15 @@ imap 通道的 `list` / `search` 每行另有 `to`（收件地址）和 `alias`�
 `{"ok": true, "preview": true, ...}`，不发送。预览里 `body` 是原文，`html` 是排版后的 HTML（桌面端写信预览直接显示它）。
 
 正文可以写 Markdown（标题、加粗、斜体、列表、链接、`>` 引用、表格、代码块、分隔线）。发出时排成 HTML 邮件，另附原文作纯文本一份（multipart/alternative），收件人看不到 Markdown 符号；单个换行保留成换行。正文里的 HTML 标签按文字显示，不会生效；只有 http(s) 和 mailto 链接会变成可点的链接。Agent Mail 账号以 HTML 格式交给 `agently-cli`。
+
+加 `--extras-stdin` 时从标准输入读一个 JSON（只在带 `--yes` 时需要）：
+
+```json
+{"in_reply_to": "<回的那封信的 message_id>", "references": "<那封信的 references>",
+ "attachments": [{"name": "报价.pdf", "type": "application/pdf", "data": "<base64>"}]}
+```
+
+三项都可以不给。`in_reply_to` / `references` 只对 IMAP 账号生效；飞书 / Lark 和 Agent Mail 经官方命令行发送，仍是一封新邮件。附件合计不超过 20 MB，格式不对或超限时直接报错，不会发出。
 
 ## account（绑定邮箱）
 

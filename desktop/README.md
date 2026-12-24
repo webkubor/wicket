@@ -137,6 +137,7 @@ cd src-tauri && cargo test --lib # 子命令白名单 + 用 fake-wicket 跑一�
 | Enter | 打开选中的邮件 |
 | 空格 | 打开选中的邮件；已打开时向下翻页，⇧ 空格向上 |
 | ⌘K | 命令面板 |
+| R / A / F | 回复 / 回复全部 / 转发 |
 | 双指左滑 / 右滑 | 标已读 / 复制验证码 |
 | / | 聚焦搜索框（Esc 清空并退出） |
 | ⌘N | 写信 |
@@ -156,6 +157,8 @@ cd src-tauri && cargo test --lib # 子命令白名单 + 用 fake-wicket 跑一�
 **打码只遮账号和验证码，邮件内容请自己挑选**：主题、正文、发件人显示名不遮，截哪一封由你决定。打码只影响显示：点验证码、动态码照常复制，提示里不带码本身（「已复制验证码」）。
 
 状态记在 `localStorage["wicket.redact"]`，重开 App 保持。浏览器预览地址加 `?redact=1` 默认开启（截图脚本用）。实现：要遮的元素挂 `v-redact`（`src/redact.ts`），`styles.css` 里一条 `:root[data-redact] [data-redact]` 规则统一 `filter: blur` + 禁选中，切换有 140ms 过渡，系统「减少动态效果」时直接切。
+
+写到一半的信边写边存在 `localStorage["wicket.drafts"]`（`src/savedDrafts.ts`）：新邮件一份，每封信的回复 / 回复全部 / 转发各一份，30 天过期；附件只记名字。
 
 写信分两步：先点「预览」（调用不带 `--yes` 的 `send`，只返回预览不发送），确认无误再点「确认发送」（带 `--yes`）。
 

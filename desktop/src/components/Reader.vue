@@ -35,6 +35,8 @@ const props = defineProps<{
   /** 空态卡片用：最近一封验证码邮件 */
   latestCode: CodeMail | null;
   canCompose: boolean;
+  /** 除了发件人还有别的收件人：多给一个「回复全部」 */
+  canReplyAll?: boolean;
   canSearch: boolean;
   copiedCode: string;
   /** 身份验证器里的条目数 */
@@ -47,7 +49,7 @@ const props = defineProps<{
   summary?: { sender: string; subject: string; date: string } | null;
 }>();
 const emit = defineEmits<{
-  retry: []; mark: [read: boolean]; reply: []; forward: []; prev: []; next: []; copy: [code: string];
+  retry: []; mark: [read: boolean]; reply: []; replyAll: []; forward: []; prev: []; next: []; copy: [code: string];
   compose: []; search: []; authenticator: []; shortcuts: [];
 }>();
 
@@ -131,6 +133,9 @@ const htmlAdapts = computed(() => !!props.detail?.html && adaptsToTheme(props.de
       <div class="actionbar" role="toolbar" :aria-label="L('邮件操作', 'Message actions')">
         <button class="btn ghost" :disabled="!ready || !canCompose" :aria-label="L('回复', 'Reply')" :data-tip="L(`回复（${KEYS.reply}）`, `Reply (${KEYS.reply})`)" data-tip-start @click="emit('reply')">
           <Icon name="reply" /><span class="lbl">{{ L("回复", "Reply") }}</span>
+        </button>
+        <button v-if="canReplyAll" class="btn ghost" :disabled="!ready || !canCompose" :aria-label="L('回复全部', 'Reply all')" :data-tip="L(`回复全部（${KEYS.replyAll}）`, `Reply all (${KEYS.replyAll})`)" @click="emit('replyAll')">
+          <Icon name="replyAll" /><span class="lbl">{{ L("回复全部", "Reply all") }}</span>
         </button>
         <button class="btn ghost" :disabled="!ready || !canCompose" :aria-label="L('转发', 'Forward')" :data-tip="L(`转发（${KEYS.forward}）`, `Forward (${KEYS.forward})`)" @click="emit('forward')">
           <Icon name="forward" /><span class="lbl">{{ L("转发", "Forward") }}</span>

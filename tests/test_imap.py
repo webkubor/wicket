@@ -2,6 +2,10 @@
 
 运行：python3 -I -m unittest discover -s tests -v
 """
+import base64
+import email
+import email.policy
+import io
 import json
 import os
 import tempfile
@@ -283,6 +287,69 @@ class JsonCliTests(unittest.TestCase):
         parts = {part.get_content_type(): part.get_content() for part in sent.iter_parts()}
         self.assertIn("Body", parts["text/plain"])
         self.assertIn("<p", parts["text/html"])
+
+    def _send(self, extras, *flags):
+        acc = imap_acc(self.mc)
+        with patch.object(self.mc, "collect_imap_only", return_value=[acc]), \
+                patch.object(self.mc, "read_secret", return_value="pw"), \
+                patch.object(self.mc.sys, "stdin", io.StringIO(json.dumps(extras))), \
+                patch.object(self.mc.smtplib, "SMTP_SSL") as smtp:
+            client = smtp.return_value.__enter__.return_value
+            client.send_message.return_value = {}
+            code = self.mc.main(["send", "--from", "me@163.com", "--to", "x@example.org", "--subject", "Re: 你好",
+                                 "--body", "正文", "--yes", "--json", "--extras-stdin", *flags])
+        sent = client.send_message.call_args
+        # 走一遍真正发送时的序列化，再按收件方的方式解析
+        return code, (email.message_from_bytes(sent.args[0].as_bytes(), policy=email.policy.default) if sent else None), sent
+
+    def test_reply_keeps_thread_even_with_very_long_ids(self):
+        parent = "<" + "A" * 120 + "@mail.example.com>"
+        code, got, sent = self._send({"in_reply_to": parent, "references": f"<root@x> <{'b' * 90}@y>"})
+        self.assertEqual(code, 0)
+        self.assertEqual(got["In-Reply-To"].split(), [parent])
+        self.assertEqual(got["References"].split(), ["<root@x>", f"<{'b' * 90}@y>", parent])
+        self.assertNotIn(b"References: =?", sent.args[0].as_bytes())
+        self.assertEqual(got["Subject"], "Re: 你好")
+
+    def test_reply_headers_drop_anything_that_is_not_a_message_id(self):
+        _, got, _ = self._send({"in_reply_to": "<a@b>\r\nBcc: evil@example.org", "references": "junk <c@d>\nX-Evil: 1"})
+        self.assertEqual(got["In-Reply-To"].split(), ["<a@b>"])
+        self.assertEqual(got["References"].split(), ["<c@d>", "<a@b>"])
+        self.assertIsNone(got["Bcc"])
+        self.assertIsNone(got["X-Evil"])
+
+    def test_attachments_arrive_intact_beside_the_body(self):
+        data = bytes(range(256)) * 40
+        _, got, _ = self._send({"attachments": [
+            {"name": "../报价 单.pdf", "type": "application/pdf", "data": base64.b64encode(data).decode()},
+            {"name": "空.txt", "type": "", "data": ""}]})
+        self.assertEqual(got.get_content_type(), "multipart/mixed")
+        files = list(got.iter_attachments())
+        self.assertEqual([f.get_filename() for f in files], ["报价 单.pdf", "空.txt"])
+        self.assertEqual(files[0].get_content(), data)
+        self.assertEqual(files[1].get_content_type(), "application/octet-stream")
+        self.assertIn("正文", got.get_body(("plain",)).get_content())
+        self.assertIn("正文", got.get_body(("html",)).get_content())
+
+    def test_bad_or_oversized_attachments_send_nothing(self):
+        for extras in ({"attachments": [{"name": "a", "data": "不是 base64"}]}, {"attachments": [{"name": "a"}]}, []):
+            code, _, sent = self._send(extras)
+            self.assertNotEqual(code, 0)
+            self.assertIsNone(sent)
+        with patch.object(self.mc, "SEND_ATTACHMENTS_MAX", 3):
+            code, _, sent = self._send({"attachments": [{"name": "a", "data": base64.b64encode(b"1234").decode()}]})
+        self.assertNotEqual(code, 0)
+        self.assertIsNone(sent)
+
+    def test_read_returns_what_a_reply_needs(self):
+        raw = (b"From: A <a@x.org>\r\nReply-To: Help <help@x.org>\r\nTo: me@163.com\r\nSubject: hi\r\n"
+               b"Message-ID: <m2@x.org>\r\nReferences: <m0@x.org>\r\n <m1@x.org>\r\n\r\nbody\r\n")
+        conn = FakeConn({"FETCH": ("OK", [(b"1 (UID 7 BODY[] {1}", raw), b")"])})
+        with patch.object(self.mc, "ImapSession") as session:
+            session.return_value.__enter__.return_value = conn
+            mail = self.mc._imap_read(imap_acc(self.mc), "7")
+        self.assertEqual((mail["reply_to"], mail["message_id"], mail["references"]),
+                         ("help@x.org", "<m2@x.org>", "<m0@x.org> <m1@x.org>"))
 
     def test_send_turns_markdown_into_formatted_html(self):
         acc = imap_acc(self.mc)
