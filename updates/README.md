@@ -10,7 +10,7 @@
 node --test worker.test.mjs
 wrangler d1 execute wicket-updates --remote --config ./wrangler.toml --file schema.sql
 # 首次部署时绑定 SEND_KEY，仅使用个人域限域发信凭据
-wrangler deploy --config ./wrangler.toml
+npm ci && npm run deploy
 wrangler d1 execute wicket-updates --remote --config ./wrangler.toml --command "SELECT r.version,r.audience,count(d.receipt) accepted,count(d.error) errors FROM releases r LEFT JOIN deliveries d ON d.version=r.version GROUP BY r.version ORDER BY r.published DESC LIMIT 10"
 ```
 
