@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.17.0",
+    "date": "2026-12-24",
+    "title": "收信失败看得见，侧栏更清爽",
+    "title_en": "Visible mail failures, tidier sidebar",
+    "items": [
+      "邮箱收信失败时，侧栏账号旁一直显示红色「!」，悬停可看原因。后台发现登录过期会弹一次系统通知。",
+      "飞书 / Lark 登录失效时会提示重新授权；侧栏、提醒和授权弹窗统一显示同一个邮箱地址。",
+      "侧栏菜单分成「邮件」和「工具」两组，账号列表空间更大。绑定过邮箱后，用「账号」旁的「+」继续添加。",
+      "「账号」旁新增手机图标，可扫码把 Gmail、QQ、163、126 邮箱同步到安卓预览版。安卓版目前需自行构建。"
+    ],
+    "items_en": [
+      "A mailbox that can't fetch mail keeps a red “!” in the sidebar; hover to see why. If a sign-in expires in the background, you get one system notification.",
+      "Feishu / Lark now asks you to authorize again when the sign-in is lost, and shows the same address in the sidebar, alerts and authorization dialog.",
+      "The sidebar menu is split into Mail and Tools, leaving more room for accounts. After your first mailbox, add more with the + next to Accounts.",
+      "A new phone icon next to Accounts pairs Gmail, QQ, 163 and 126 mailboxes with the Android preview by QR code. The Android app must be built from source for now."
+    ]
+  },
+  {
     "version": "0.16.0",
     "date": "2026-12-21",
     "title": "音效",
