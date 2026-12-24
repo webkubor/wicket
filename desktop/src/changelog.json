@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.18.0",
+    "date": "2026-12-24",
+    "title": "写信不丢稿，回复全部，带附件",
+    "title_en": "Saved drafts, reply all, attachments",
+    "items": [
+      "写信边写边存草稿：误按 Esc、关窗或重启后，再点「写信」或回复同一封信就能接着写。草稿只存在本机，保留 30 天；附件要重新添加。",
+      "新增「回复全部」（快捷键 A），保留原邮件的其他收件人和抄送人，不会写给自己。",
+      "写信可以带附件，合计不超过 20 MB。",
+      "Gmail、QQ、163、126 发出的回信带上原邮件编号，方便对方的邮箱归到同一串。对方指定了回信地址时，会写到那个地址。"
+    ],
+    "items_en": [
+      "Drafts save as you type. If you press Esc, close the window or restart, compose again or reply to the same message to pick up where you left off. Drafts stay on this Mac for 30 days; attachments need adding again.",
+      "New Reply all (press A) keeps the other recipients and Cc, and leaves you out.",
+      "Attach files to outgoing mail, up to 20 MB in total.",
+      "Replies from Gmail, QQ, 163 and 126 now reference the original message so mail apps can group them, and go to the Reply-To address when the sender set one."
+    ]
+  },
+  {
     "version": "0.17.0",
     "date": "2026-12-24",
     "title": "收信失败看得见，侧栏更清爽",
