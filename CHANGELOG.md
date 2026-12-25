@@ -4,6 +4,8 @@ All notable changes to Wicket (formerly email-cli / mailctl).
 
 ## [Unreleased]
 
+- 修复 Agent Mail 邮箱在 Agent 里能读、在 App 和定时任务里却提示「登录过期」：Wicket 现在固定使用同一份登录。
+
 ## [0.18.0] - 2026-12-24
 
 - 写信窗口边写边存草稿：误按 Esc、关窗或重启 App 后，再点「写信」或回复同一封信就能接着写。草稿只存在本机，保留 30 天；附件不存，要重新添加。

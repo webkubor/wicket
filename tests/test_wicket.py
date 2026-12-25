@@ -5,11 +5,13 @@
 """
 import argparse
 import importlib.util
+import json
 import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 # 单测不碰本机真实状态：Agent Mail 命令行当作没装，转发地址 / Agent Mail 的本地文件指到临时目录。
 _SANDBOX = tempfile.mkdtemp(prefix="wicket-test-")
@@ -825,6 +827,28 @@ class PerAccountTests(unittest.TestCase):
         self.assertEqual([r["account"] for r in out],
                          ["a0@x.com", "a0@x.com", "a1@x.com", "a1@x.com", "a2@x.com", "a3@x.com", "a3@x.com"])
         self.assertEqual(out[4]["reason"], "login")
+
+
+class AgentlyWorkspaceTest(unittest.TestCase):
+    """登录空间不能跟着调用方变，否则 App 和 Agent 看到的登录状态不一样。"""
+
+    def workspace(self, state, env):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = os.path.join(d, "agently.json")
+            with open(cfg, "w", encoding="utf-8") as f:
+                json.dump(state, f)
+            with mock.patch.dict(os.environ, {"WICKET_AGENTLY_CONFIG": cfg, **env}):
+                if "AGENTLY_WORKSPACE" not in env:
+                    os.environ.pop("AGENTLY_WORKSPACE", None)
+                return load_module()._agently_env()["AGENTLY_WORKSPACE"]
+
+    def test_same_login_for_every_caller(self):
+        self.assertEqual(self.workspace({}, {}), "default")
+        self.assertEqual(self.workspace({}, {"CLAUDECODE": "1"}), "default")
+        self.assertEqual(self.workspace({"workspace": "claude"}, {}), "claude")
+
+    def test_explicit_choice_wins(self):
+        self.assertEqual(self.workspace({"workspace": "claude"}, {"AGENTLY_WORKSPACE": "x"}), "x")
 
 
 if __name__ == "__main__":

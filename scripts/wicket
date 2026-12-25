@@ -1141,8 +1141,11 @@ def agently_bin() -> str | None:
 
 
 def _agently_env() -> dict:
+    """agently-cli 按调用方（Claude Code、Codex、终端）分开存登录。不固定的话，同一个邮箱在 Agent 里能读，
+    到了 App 和定时任务就成了「登录过期」。这里固定用一份，登录和收信都走它。"""
     extra = [str(Path(d).expanduser()) for d in AGENTLY_BIN_DIRS]
-    return {**os.environ, "PATH": ":".join([*extra, os.environ.get("PATH", "/usr/bin:/bin")])}
+    workspace = os.environ.get("AGENTLY_WORKSPACE") or str(agently_state().get("workspace") or "default")
+    return {**os.environ, "AGENTLY_WORKSPACE": workspace, "PATH": ":".join([*extra, os.environ.get("PATH", "/usr/bin:/bin")])}
 
 
 def _first_json(text: str):
