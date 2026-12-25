@@ -57,7 +57,7 @@ if (( ! PUBLISH )); then
   echo "没有发布。确认无误后加 --publish 再跑一次。"
   exit 0
 fi
-wrangler r2 object put "${R2_BUCKET}/v${VERSION}/${ASSET}" --file "$OUT/$ASSET" --content-type application/gzip --remote
-wrangler r2 object put "${R2_BUCKET}/v${VERSION}/${ASSET}.sig" --file "$OUT/$ASSET.sig" --content-type text/plain --remote
-wrangler r2 object put "${R2_BUCKET}/latest.json" --file "$OUT/latest.json" --content-type application/json --remote
+cf r2 objects put "v${VERSION}/${ASSET}" --bucket-name "${R2_BUCKET}" --file "$OUT/$ASSET" --content-type application/gzip
+cf r2 objects put "v${VERSION}/${ASSET}.sig" --bucket-name "${R2_BUCKET}" --file "$OUT/$ASSET.sig" --content-type text/plain
+cf r2 objects put "latest.json" --bucket-name "${R2_BUCKET}" --file "$OUT/latest.json" --content-type application/json
 echo "已发布 ${TAG} 至 R2：${R2_BASE_URL}/latest.json"
