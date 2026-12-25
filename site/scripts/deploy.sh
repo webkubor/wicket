@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ./site/scripts/deploy.sh --check  仅生成并核对临时发布目录
-# ./site/scripts/deploy.sh          将已推送到 main 的站点发布至 Cloudflare Pages
+# ./site/scripts/deploy.sh          将已推送到 main 的站点发布至 Cloudflare Workers Static Assets (cf)
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 case "${1:-}" in
@@ -29,4 +29,4 @@ if [[ "${1:-}" == --check ]]; then
   echo "发布目录检查通过，共 $(find "$stage" -type f | wc -l | tr -d ' ') 个文件。"
   exit 0
 fi
-wrangler pages deploy "$stage" --project-name wicket --branch main --commit-hash "$(git rev-parse HEAD)"
+(cd site && cf deploy "$stage")

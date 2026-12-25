@@ -8,8 +8,10 @@ __pycache__/
 # 官网社交视频由 site/scripts/record.mjs 生成，体积大，不入库
 site/assets/video/*.mp4
 
-# wrangler 本地缓存，不入库
+# wrangler / cf 本地缓存，不入库
 .wrangler/
+.cloudflare/
+site/.cloudflare/
 
 # Local mail, authentication data and exported credentials
 .env
