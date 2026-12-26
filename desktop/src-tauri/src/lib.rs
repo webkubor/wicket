@@ -9,6 +9,7 @@
 
 #[cfg(target_os = "macos")]
 mod notifications;
+mod mail_keys;
 mod pairing;
 
 #[tauri::command]
@@ -437,7 +438,10 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             #[cfg(target_os = "macos")]
-            notifications::install(app.handle().clone());
+            {
+                notifications::install(app.handle().clone());
+                mail_keys::install(app.handle().clone());
+            }
             if let Ok(dir) = app.path().resource_dir() {
                 let _ = BUNDLED_CLI.set(dir.join("cli"));
             }
@@ -477,7 +481,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .invoke_handler(tauri::generate_handler![pairing::pair_start, pairing::pair_status, pairing::pair_cancel, export_android, mail_notification, run_wicket, capture_qr, reduce_transparency, haptic, feedback_capture, save_screenshot, diag_info])
+        .invoke_handler(tauri::generate_handler![pairing::pair_start, pairing::pair_status, pairing::pair_cancel, export_android, mail_notification, run_wicket, capture_qr, reduce_transparency, haptic, mail_keys::mail_focus, mail_keys::mail_page, feedback_capture, save_screenshot, diag_info])
         .run(tauri::generate_context!())
         .expect("启动 Wicket 失败");
 }

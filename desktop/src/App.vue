@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { mailFrameEl, pageMailFrame, reportMailFocus, watchMailKeys } from "./mailKeys";
 import { alias as aliasApi, nativeMac, inTauri, ensureNotifyPermission, gate, openExternal, systemNotify, testmail, wicket, totp, type TestAddress } from "./api";
 import { createMailLoader } from "./mailLoader";
 import { createWatcher, notifySettings, toggleMuted } from "./newMail";
@@ -927,7 +928,7 @@ function onKeydown(e: KeyboardEvent) {
       openFromList(m);
     }
   } else if (e.key === " " && !onControl) {
-    // 空格：光标那封还没打开就打开；已经打开就往下翻页（Shift+空格往回翻），翻到底再打开下一封，像「邮件」App
+    // 空格：光标那封还没打开就打开；已经打开就往下翻页（Shift+空格往回翻），纯文字的信翻到底再打开下一封
     e.preventDefault();
     const m = visibleRows.value.find((x) => msgKey(x) === cursorKey.value) ?? visibleRows.value[0];
     if (!m) return;
@@ -936,6 +937,10 @@ function onKeydown(e: KeyboardEvent) {
       openFromList(m);
       return;
     }
+    if (!detail.value) return; // 正文还没到，别跳过这一封
+    // 带排版的正文在 iframe 里，读不到有没有翻到底：只翻页，换信用 J / K
+    const frame = mailFrameEl();
+    if (frame) return pageMailFrame(frame, e.shiftKey);
     const page = document.querySelector<HTMLElement>(".reader .mail");
     const sc = page && page.scrollHeight > page.clientHeight + 2 ? page : null;
     const atEnd = !sc || sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 2;
@@ -1347,10 +1352,14 @@ async function initUpdates() {
 watch(items, (rows) => noteSenders(rows));
 watch(codeItems, (rows) => noteSenders(rows));
 
+let stopMailKeys: (() => void) | null = null;
+// 换信时正文的 iframe 可能整个换掉，焦点跟着没了，不一定有事件
+watch(detail, reportMailFocus, { flush: "post" });
 onMounted(() => {
   initSenderLogos();
   initGlass();
   window.addEventListener("keydown", onKeydown);
+  stopMailKeys = watchMailKeys();
   loadAccounts();
   loadAliases();
   loadTestAddresses();
@@ -1379,6 +1388,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
+  stopMailKeys?.();
   window.removeEventListener("focus", onAppFocus);
   stopNoticeClicks?.();
   mailWatcher.stop();

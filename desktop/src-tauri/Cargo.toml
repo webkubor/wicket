@@ -1,6 +1,6 @@
 [package]
 name = "wicket-desktop"
-version = "0.18.0"
+version = "0.19.0"
 description = "wicket 的 macOS 桌面前端"
 edition = "2021"
 license = "MIT"
@@ -30,7 +30,7 @@ tauri-plugin-deep-link = "2"
 # 原生「降低透明度」开关和触控板触感反馈（横滑过阈值时轻震一下）；tauri 已经间接依赖这两个 crate，不新增下载
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace", "NSAccessibility", "NSHapticFeedback", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace", "NSAccessibility", "NSHapticFeedback", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSEvent", "NSResponder", "block2"] }
 # 问题反馈截图：直接让 WKWebView 给自己拍一张（不需要「屏幕录制」权限）；同样是 tauri / wry 已经依赖的 crate
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebView", "WKSnapshotConfiguration", "block2", "objc2-app-kit"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSDictionary", "NSError", "NSString"] }
