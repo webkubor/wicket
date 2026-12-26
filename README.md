@@ -71,7 +71,7 @@
 
 **下载 App（推荐）**
 
-1. 到 [官网下载页](https://wicket.webkubor.online/#install) 下载 `Wicket_0.18.0_aarch64.app.tar.gz`（Apple Silicon，macOS 11+）。
+1. 到 [官网下载页](https://wicket.webkubor.online/#install) 下载 `Wicket_0.19.0_aarch64.app.tar.gz`（Apple Silicon，macOS 11+）。
 2. 双击解压，把 Wicket.app 拖进「应用程序」。
 3. 第一次打开：Finder 里右键 Wicket.app →「打开」→ 再点「打开」。
 

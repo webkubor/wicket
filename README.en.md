@@ -73,7 +73,7 @@ These controls apply to Wicket’s MCP tools. An agent with unrestricted shell a
 
 **Get the app (recommended)**
 
-1. Download `Wicket_0.18.0_aarch64.app.tar.gz` from [the download page](https://wicket.webkubor.online/en/#install) (Apple Silicon, macOS 11+).
+1. Download `Wicket_0.19.0_aarch64.app.tar.gz` from [the download page](https://wicket.webkubor.online/en/#install) (Apple Silicon, macOS 11+).
 2. Double-click to unpack and drag Wicket.app into Applications.
 3. First launch: right-click Wicket.app in Finder → Open → Open.
 
