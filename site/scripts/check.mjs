@@ -6,6 +6,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { release, releaseLine, RELEASE_LINE, LASTMOD } from "./release-info.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SITE = join(ROOT, "site");
@@ -110,8 +111,8 @@ for (const f of ["assets/og.png", "assets/og-en.png"]) {
   if (w !== 1200 || h !== 630) problems.push(`${f}：尺寸 ${w}×${h}，应为 1200×630`);
 }
 
-// 12. 页面上写的版本号都和 App 的版本一致（发版改了 tauri.conf.json，官网忘了改就报出来）
-const appVersion = JSON.parse(readFileSync(join(ROOT, "desktop/src-tauri/tauri.conf.json"), "utf8")).version;
+// 12. 页面上写的版本号、发布日期都和 App 一致（发版后忘了跑 sync-release.mjs 就报出来）
+const { version: appVersion, date: releaseDate } = release(ROOT);
 for (const page of PAGES) {
   const html = readFileSync(join(SITE, page), "utf8");
   const seen = new Set([
@@ -122,7 +123,13 @@ for (const page of PAGES) {
   ]);
   if (!html.includes("data-version")) bad(page, "缺「最近更新」的版本号（data-version）");
   for (const v of seen) if (v !== appVersion) bad(page, `版本号 ${v} 和 App 的 ${appVersion} 不一致`);
+  const line = RELEASE_LINE[page].exec(html)?.[0];
+  if (line !== releaseLine(page, releaseDate)) bad(page, `发布日期写的是「${line ?? "（没找到）"}」，更新日志里 ${appVersion} 是 ${releaseDate}；跑 node site/scripts/sync-release.mjs`);
 }
+for (const [, d] of readFileSync(join(SITE, "sitemap.xml"), "utf8").matchAll(LASTMOD)) {
+  if (d < releaseDate) problems.push(`sitemap.xml：lastmod ${d} 早于 ${appVersion} 的发布日期 ${releaseDate}`);
+}
+if (!readFileSync(join(ROOT, "CHANGELOG.md"), "utf8").includes(`## [${appVersion}] - ${releaseDate}\n`)) problems.push(`CHANGELOG.md：没有「[${appVersion}] - ${releaseDate}」这一节，或日期和 changelog.json 不一致`);
 
 // 历史定价链接只跳到免费下载，不再创建或查询订单。
 if (!readFileSync(join(SITE, "_redirects"), "utf8").includes("/pricing /#install 302")) problems.push("缺少旧链接跳转");

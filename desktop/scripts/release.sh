@@ -10,7 +10,8 @@
 #   ./scripts/release.sh --publish  构建后将产物和更新清单上传至 R2
 #
 # 发版前：改 src-tauri/tauri.conf.json、src-tauri/Cargo.toml、package.json 的 version，
-# 并在 src/changelog.json 最前面加这个版本的更新日志（界面和 Release 说明都用它）。
+# 并在 src/changelog.json 最前面加这个版本的更新日志（界面和 Release 说明都用它），CHANGELOG.md 也加一节，
+# 然后跑 node ../site/scripts/sync-release.mjs，把版本号和发布日期同步到官网、README、llms.txt。
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -22,6 +23,7 @@ PUBLISH=0
 VERSION="$(python3 -c 'import json;print(json.load(open("src-tauri/tauri.conf.json"))["version"])')"
 TAG="v${VERSION}"
 python3 scripts/release_check.py "$VERSION"
+node ../site/scripts/check.mjs  # 官网、README 的版本号和发布日期没同步就不往下走
 
 # 私钥只放进这个进程的环境变量，不落盘、不打印
 # 改名前存的私钥在旧服务名下：用 WICKET_UPDATER_SERVICE=<旧服务名> 临时指定，或在「钥匙串访问」里复制一份到 wicket-updater

@@ -192,9 +192,10 @@ HTML 邮件放在禁用脚本的 sandbox iframe 里显示。
 - 更新地址取自 `src-tauri/tauri.conf.json` 的 `plugins.updater.endpoints`，用同一配置里的公钥验签。
 - 更新日志唯一来源是 `src/changelog.json`，界面和 Release 说明都用它。
 
-发版：改 `tauri.conf.json`、`src-tauri/Cargo.toml`、`package.json` 三处版本号，在 `src/changelog.json` 最前面写这一版，然后：
+发版：改 `tauri.conf.json`、`src-tauri/Cargo.toml`、`package.json` 三处版本号，在 `src/changelog.json` 最前面写这一版，`CHANGELOG.md` 也加一节，然后：
 
 ```bash
+node ../site/scripts/sync-release.mjs   # 把版本号和发布日期同步到官网、README、llms.txt
 ./scripts/release.sh            # 只构建、签名、生成 latest.json，不发布
 ./scripts/release.sh --publish  # 向 R2 上传更新包、签名和清单
 ```
