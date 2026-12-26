@@ -14,6 +14,7 @@ import { KEYS } from "../shortcuts";
 import { isEn, L, toggleLang } from "../i18n";
 import { communityLinks, openCommunity } from "../community";
 import { sidebar, toggleSidebar } from "../sidebarLayout";
+import { listCollapsed, toggleList } from "../listLayout";
 
 // ⌘K 命令面板：搜邮件、跳视图、找动态码（回车复制）、换色板和深浅色、接入 Agent、写信。
 // 模糊匹配（按字符顺序命中，连续和词首命中加分），键盘全程可用；最近用过的排在最前（存本机，最多 6 条）。
@@ -136,6 +137,12 @@ const commands = computed<Cmd[]>(() => {
     sub: L("快捷键 ⌃⌘S；拖侧栏右边缘可以调宽度", "Shortcut ⌃⌘S; drag the sidebar's right edge to resize"),
     keys: "sidebar cebianlan shouqi zhankai hide show collapse", icon: "sidebar",
     run: () => toggleSidebar(),
+  });
+  out.push({
+    id: "list-pane", group: g0.action, label: listCollapsed.value ? L("展开邮件列表", "Show message list") : L("收起邮件列表", "Hide message list"),
+    sub: L("快捷键 ⌃⌘L；收起后用 J / K 换信", "Shortcut ⌃⌘L; use J / K to switch messages"),
+    keys: "list liebiao youjian shouqi zhankai hide show collapse focus", icon: "listPane",
+    run: () => toggleList(),
   });
   out.push({
     id: "testmail", group: g0.action, label: L("测试邮箱（临时收件箱）", "Test inboxes (disposable)"),

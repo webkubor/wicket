@@ -5,7 +5,7 @@ import MailSkeleton from "./MailSkeleton.vue";
 import AttachmentList from "./AttachmentList.vue";
 import { logoFor } from "../senderLogos";
 import { isSystemLocal } from "../senderRules";
-import { adaptsToTheme, loadReaderFont, mailSrcdoc, readerFontKey, readerFonts } from "../mailFrame";
+import { adaptsToTheme, loadReaderFont, mailSrcdoc, READER_PAD, READING_WIDTH, readerFontKey, readerFonts } from "../mailFrame";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { KEYS } from "../shortcuts";
 import type { Account, CodeMail, MessageDetail } from "../types";
@@ -21,6 +21,8 @@ import { L } from "../i18n";
 const props = defineProps<{
   /** 有没有打开某封邮件（加载中也算） */
   hasOpen: boolean;
+  /** 邮件列表收起了：空态里给一个展开入口 */
+  listHidden?: boolean;
   detail: MessageDetail | null;
   loading: boolean;
   error: string;
@@ -50,7 +52,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   retry: []; mark: [read: boolean]; reply: []; replyAll: []; forward: []; prev: []; next: []; copy: [code: string];
-  compose: []; search: []; authenticator: []; shortcuts: [];
+  compose: []; search: []; authenticator: []; shortcuts: []; showList: [];
 }>();
 
 /** 标题区的数据：正文回来前用列表里的摘要顶上，标题区不会空一下 */
@@ -100,9 +102,17 @@ async function saveSender() {
 }
 watch(() => head.value?.sender.addr, () => (saveSenderError.value = ""));
 const firstCode = computed(() => props.detail?.codes?.[0] ?? "");
-const recipientsOpen = ref(false);
-watch(() => props.detail, () => (recipientsOpen.value = false));
-const multipleRecipients = computed(() => !!props.detail?.cc || /[,;]/.test(props.detail?.to ?? ""));
+/** 发件人没写名字时 name 就是地址，只显示一遍 */
+const senderNamed = computed(() => !!head.value && head.value.sender.name.toLowerCase() !== head.value.sender.addr.toLowerCase());
+// 标题下面只留一行「发给谁」，完整的收件人、抄送、收件账号、转发地址点「详情」再看
+const infoOpen = ref(false);
+watch(() => props.detail, () => (infoOpen.value = false));
+/** 引号里的逗号是名字的一部分，不当分隔 */
+const splitPeople = (v: string) => (v.match(/(?:"[^"]*"|[^,;"])+/g) ?? []).map((x) => x.trim()).filter(Boolean);
+const toLine = computed(() => {
+  const all = [...splitPeople(props.detail?.to ?? ""), ...splitPeople(props.detail?.cc ?? "")];
+  return { first: all[0] ? parseSender(all[0]).name : "", more: Math.max(0, all.length - 1) };
+});
 const ready = computed(() => !!props.detail && !props.loading);
 /** 自己账号发出的信（「我的回信」里打开的已发送）显示「发件账号」 */
 const sentByAccount = computed(() => {
@@ -121,7 +131,7 @@ watch(readerFont, (value) => {
 });
 const srcdoc = computed(() => {
   const html = props.detail?.html?.trim();
-  return html ? mailSrcdoc(html, "16px 32px 32px", readerFont.value) : "";
+  return html ? mailSrcdoc(html, READER_PAD, readerFont.value, true) : "";
 });
 const htmlAdapts = computed(() => !!props.detail?.html && adaptsToTheme(props.detail.html));
 </script>
@@ -176,43 +186,50 @@ const htmlAdapts = computed(() => !!props.detail?.html && adaptsToTheme(props.de
         </div>
       </div>
 
-      <article class="mail" :aria-busy="loading">
+      <article class="mail" :style="{ '--reading-w': `${READING_WIDTH}px` }" :aria-busy="loading">
         <div v-report v-if="markError" class="mark-err selectable" role="alert">{{ markError }}</div>
         <header v-if="head" class="meta hero selectable" tabindex="-1">
           <h2>{{ head.subject || L("（无主题）", "(No subject)") }}</h2>
           <div class="from">
-            <Avatar :name="head.sender.name" :size="40" :logo="logoFor(head.sender.addr)" />
+            <Avatar :name="head.sender.name" :size="36" :logo="logoFor(head.sender.addr)" />
             <div class="who">
-              <div class="name-line"><b v-redact="hasAddr(head.sender.name)">{{ head.sender.name }}</b> <span v-redact class="addr">{{ head.sender.addr }}</span>
+              <div class="name-line">
+                <b v-redact="hasAddr(head.sender.name)">{{ head.sender.name }}</b>
+                <span v-if="senderNamed" v-redact class="addr">{{ head.sender.addr }}</span>
                 <span v-if="senderContact" class="ct-chip" :data-tip="senderTip || undefined"><Icon name="at" :size="11" />{{ L("通讯录", "Contact") }}</span>
-                <button v-else-if="canSaveSender" class="ct-save" :disabled="savingSender" @click="saveSender">
-                  {{ savingSender ? L("存入中…", "Saving…") : L("存入通讯录", "Save to contacts") }}
+              </div>
+              <div v-if="ready" class="to-line">
+                <ProviderLogo v-if="account && !sentByAccount" :provider="account.provider" :size="13" :dot="accountDot" />
+                <span class="to-text">
+                  <template v-if="alias">{{ L("发到 ", "To ") }}<span class="alias-chip"><span v-redact="hasAddr(alias.name)">{{ alias.name }}</span></span></template>
+                  <template v-else>{{ L("发给 ", "To ") }}<span v-redact="hasAddr(toLine.first)">{{ toLine.first || "—" }}</span><template v-if="toLine.more">{{ L(` 等 ${toLine.more + 1} 人`, ` and ${toLine.more} more`) }}</template></template>
+                </span>
+                <button class="more" :aria-expanded="infoOpen" @click="infoOpen = !infoOpen">
+                  {{ infoOpen ? L("收起", "Hide") : L("详情", "Details") }}<Icon :name="infoOpen ? 'up' : 'down'" :size="11" />
                 </button>
               </div>
-              <div v-report v-if="saveSenderError" class="small ct-err selectable">{{ saveSenderError }}</div>
-              <div v-if="ready" class="small recipients">
-                <div :class="{ clipped: multipleRecipients && !recipientsOpen }">
-                  {{ L("收件人：", "To: ") }}<span v-redact="hasAddr(detail!.to)">{{ detail!.to || "—" }}</span>
-                  <span v-if="detail!.cc" class="cc">{{ L("　抄送：", " Cc: ") }}<span v-redact="hasAddr(detail!.cc)">{{ detail!.cc }}</span></span>
-                </div>
-                <button v-if="multipleRecipients" class="icon" :aria-expanded="recipientsOpen"
-                  :aria-label="recipientsOpen ? L('收起收件人和抄送', 'Collapse recipients') : L('展开收件人和抄送', 'Show all recipients')"
-                  @click="recipientsOpen = !recipientsOpen">
-                  <Icon :name="recipientsOpen ? 'up' : 'down'" :size="13" />
-                </button>
-              </div>
-              <div v-else-if="loading" class="recipients pending" aria-hidden="true" />
-              <div v-if="account" class="small via">
-                <ProviderLogo :provider="account.provider" :size="14" :dot="accountDot" />
-                {{ sentByAccount ? L("发件账号", "Sent from") : L("收件账号", "Received by") }} <span v-redact>{{ account.display_email ?? account.email }}</span>
-              </div>
-              <div v-if="alias" class="small via">
-                <Icon name="route" :size="13" />
-                {{ L("经转发地址", "Via forwarding address") }} <span class="alias-chip"><template v-if="alias.name !== alias.address.split('@')[0]">{{ alias.name }}{{ L("（", " (") }}</template><span v-redact>{{ alias.address }}</span><template v-if="alias.name !== alias.address.split('@')[0]">{{ L("）", ")") }}</template></span> {{ L("收到", "") }}
-              </div>
+              <div v-else-if="loading" class="to-line pending" aria-hidden="true" />
             </div>
-            <time class="small" :datetime="head.date" :title="fullTime(head.date)">{{ fullTime(head.date) }}</time>
+            <time :datetime="head.date" :title="fullTime(head.date)">{{ fullTime(head.date) }}</time>
           </div>
+          <dl v-if="ready && infoOpen" class="info">
+            <dt>{{ L("发件人", "From") }}</dt>
+            <dd>
+              <template v-if="senderNamed"><span v-redact="hasAddr(head.sender.name)">{{ head.sender.name }}</span>{{ " " }}</template><span v-redact>{{ head.sender.addr }}</span>
+              <button v-if="!senderContact && canSaveSender" class="ct-save" :disabled="savingSender" @click="saveSender">
+                {{ savingSender ? L("存入中…", "Saving…") : L("存入通讯录", "Save to contacts") }}
+              </button>
+              <div v-report v-if="saveSenderError" class="ct-err">{{ saveSenderError }}</div>
+            </dd>
+            <dt>{{ L("收件人", "To") }}</dt>
+            <dd v-redact="hasAddr(detail!.to)">{{ detail!.to || "—" }}</dd>
+            <template v-if="detail!.cc"><dt>{{ L("抄送", "Cc") }}</dt><dd v-redact="hasAddr(detail!.cc)">{{ detail!.cc }}</dd></template>
+            <template v-if="alias"><dt>{{ L("转发地址", "Forwarded via") }}</dt><dd v-redact>{{ alias.address }}</dd></template>
+            <template v-if="account">
+              <dt>{{ sentByAccount ? L("发件账号", "Sent from") : L("收件账号", "Received by") }}</dt>
+              <dd class="acct"><ProviderLogo :provider="account.provider" :size="13" :dot="accountDot" /><span v-redact>{{ account.display_email ?? account.email }}</span></dd>
+            </template>
+          </dl>
         </header>
         <MailSkeleton v-if="loading" kind="body" :label="L('正在打开邮件…', 'Opening message…')" />
         <div v-else-if="error" class="state grow">
@@ -225,7 +242,7 @@ const htmlAdapts = computed(() => !!props.detail?.html && adaptsToTheme(props.de
           <div class="label">{{ L("邮件里的验证码，点一下复制", "Codes in this message, click to copy") }}</div>
           <CodeChips :codes="detail.codes" />
         </div>
-        <iframe v-if="srcdoc" class="html" :class="{ adapt: htmlAdapts }" sandbox="allow-popups" :srcdoc="srcdoc" :title="L('邮件正文', 'Message body')" referrerpolicy="no-referrer" />
+        <iframe v-if="srcdoc" class="html" :class="htmlAdapts ? 'adapt' : 'canvas'" sandbox="allow-popups" :srcdoc="srcdoc" :title="L('邮件正文', 'Message body')" referrerpolicy="no-referrer" />
           <pre v-else class="text selectable" :style="{ fontFamily: readerFonts[readerFont] }">{{ detail.body || L("（正文为空）", "(Empty body)") }}</pre>
         </template>
       </article>
@@ -234,8 +251,9 @@ const htmlAdapts = computed(() => !!props.detail?.html && adaptsToTheme(props.de
     <!-- 空态：没选中邮件时给出常用动作 -->
     <div v-else class="empty">
       <div class="empty-inner">
-        <h2>{{ L("选一封邮件来阅读", "Select a message to read") }}</h2>
-        <p class="lead">{{ L("或者直接从这里开始", "Or start here") }}</p>
+        <h2>{{ listHidden ? L("邮件列表收起来了", "The message list is hidden") : L("选一封邮件来阅读", "Select a message to read") }}</h2>
+        <button v-if="listHidden" class="btn show-list" @click="emit('showList')"><Icon name="listPane" />{{ L("展开邮件列表", "Show message list") }}<kbd>{{ KEYS.list }}</kbd></button>
+        <p v-else class="lead">{{ L("或者直接从这里开始", "Or start here") }}</p>
         <div class="cards">
           <button class="card glass-card lift" :disabled="!canCompose" @click="emit('compose')">
             <span class="c-ico blue"><Icon name="compose" :size="18" /></span>
@@ -269,8 +287,11 @@ const htmlAdapts = computed(() => !!props.detail?.html && adaptsToTheme(props.de
           </button>
         </div>
         <button class="keys" @click="emit('shortcuts')">
-          <span><kbd>↑</kbd><kbd>↓</kbd> {{ L("选择", "Select") }}</span>
-          <span><kbd>Enter</kbd> {{ L("打开", "Open") }}</span>
+          <span v-if="listHidden"><kbd>J</kbd><kbd>K</kbd> {{ L("下一封 / 上一封", "Next / previous") }}</span>
+          <template v-else>
+            <span><kbd>↑</kbd><kbd>↓</kbd> {{ L("选择", "Select") }}</span>
+            <span><kbd>Enter</kbd> {{ L("打开", "Open") }}</span>
+          </template>
           <span><kbd>R</kbd> {{ L("回复", "Reply") }}</span>
           <span><kbd>?</kbd> {{ L("全部快捷键", "All shortcuts") }}</span>
         </button>
@@ -314,15 +335,21 @@ button.btn.code-btn, button.btn.code-btn:hover:not(:disabled) {
 button.btn.code-btn:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--accent); }
 .digits { font: 600 12.5px/1 var(--mono); letter-spacing: 1.5px; margin-left: 2px; }
 .grow { flex: 1; }
-.mail { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
-.mark-err { padding: 8px 24px; background: var(--bg-error); color: var(--error); font-size: 12px; white-space: pre-wrap; }
-.meta { padding: 24px 32px 16px; outline: none; }
-h2 { margin: 0 0 16px; font-size: 20px; line-height: 1.3; font-weight: 700; word-break: break-word; letter-spacing: -0.01em; }
-.from { display: flex; align-items: flex-start; gap: 12px; }
-.who { flex: 1 1 180px; min-width: 120px; word-break: break-all; display: flex; flex-direction: column; gap: 2px; }
-.name-line b { font-weight: 600; }
+/* 标题、头像、附件、正文共用一条左边线：--gutter 和 mailFrame.ts 的 READER_PAD 是同一个算式，改要一起改 */
+.mail {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; container-type: inline-size;
+  --gutter: max(clamp(20px, 5cqw, 32px), calc((100cqw - var(--reading-w)) / 2));
+}
+.mark-err { padding: 8px var(--gutter); background: var(--bg-error); color: var(--error); font-size: 12px; white-space: pre-wrap; }
+.meta { flex: none; padding: 20px var(--gutter) 8px; outline: none; }
+h2 { margin: 0 0 12px; font-size: 20px; line-height: 1.3; font-weight: 700; word-break: break-word; letter-spacing: -0.01em; }
+.from { display: flex; align-items: center; gap: 12px; }
+.who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.name-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
+.name-line b { font-weight: 600; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.name-line .addr { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ct-chip {
-  display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 0 7px; border-radius: 9px; vertical-align: 1px;
+  display: inline-flex; align-items: center; gap: 3px; flex: none; padding: 0 7px; border-radius: 9px; vertical-align: 1px;
   font-size: 11px; line-height: 18px; color: var(--chip-text); background: var(--bg-chip);
 }
 .ct-save {
@@ -331,28 +358,57 @@ h2 { margin: 0 0 16px; font-size: 20px; line-height: 1.3; font-weight: 700; word
 }
 .ct-save:hover:not(:disabled) { color: var(--accent); box-shadow: inset 0 0 0 0.5px var(--accent); }
 .ct-err { color: var(--error); }
-.addr, .small { color: var(--text-3); font-size: 12px; }
-.recipients { display: flex; align-items: flex-start; gap: 4px; min-height: 18px; line-height: 18px; }
-.recipients .clipped { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; height: 18px; }
-.recipients .icon { flex: none; width: 22px; height: 18px; }
-.recipients.pending { width: 52%; background: linear-gradient(var(--hairline), var(--hairline)) left center / 100% 9px no-repeat; }
-.via { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; word-break: normal; --dot-ring: var(--bg); }
-.via > span { min-width: 0; word-break: break-all; }
-.alias-chip { padding: 1px 7px; border-radius: 9px; background: var(--bg-chip); color: var(--chip-text); font-weight: 500; }
-time { flex: 0 1 auto; min-width: 0; text-align: right; }
-.codes { margin: 0 32px 16px; padding: 12px 16px; border-radius: var(--radius); background: var(--bg-card); }
-.label { font-size: 12px; color: var(--text-3); margin-bottom: 8px; }
-.html { flex: 1; min-height: 360px; width: 100%; border: 0; border-top: 1px solid var(--hairline); background: var(--mail-canvas); }
-.html.adapt { background: transparent; }
-.text {
-  margin: 0; padding: 16px 32px 32px; border-top: 1px solid var(--hairline); white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
-  font: 14px/1.7 var(--font); color: var(--text);
+.addr { color: var(--text-3); font-size: 12px; }
+.to-line { display: flex; align-items: center; gap: 5px; min-width: 0; height: 20px; font-size: 12px; color: var(--text-3); --dot-ring: var(--bg); }
+.to-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.to-line.pending { width: 52%; background: linear-gradient(var(--hairline), var(--hairline)) left center / 100% 9px no-repeat; }
+.more {
+  flex: none; display: inline-flex; align-items: center; gap: 2px; height: 20px; padding: 0 6px; border: 0; border-radius: var(--r-s);
+  background: transparent; color: var(--text-2); font-size: 12px; cursor: pointer;
 }
+.more:hover { background: var(--bg-hover); color: var(--text); }
+.alias-chip { padding: 1px 7px; border-radius: 9px; background: var(--bg-chip); color: var(--chip-text); font-weight: 500; }
+time { flex: none; align-self: flex-start; font-size: 12px; line-height: 19px; color: var(--text-3); }
+/* 左边让出头像的位置，和上面的名字对齐 */
+.info {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 8px 0 0 48px;
+  font-size: 12px; line-height: 18px; max-height: 32vh; overflow-y: auto;
+}
+.info dt { color: var(--text-3); }
+.info dd { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
+.acct { display: flex; align-items: center; gap: 5px; --dot-ring: var(--bg); }
+/* 阅读区窄的时候时间另起一行，不和名字抢地方 */
+@container (max-width: 460px) {
+  .from { flex-wrap: wrap; row-gap: 2px; }
+  .who { flex-basis: calc(100% - 48px); }
+  time { margin-left: 48px; }
+}
+.codes { flex: none; margin: 0 var(--gutter) 12px; padding: 12px 16px; border-radius: var(--radius); background: var(--bg-card); }
+.label { font-size: 12px; color: var(--text-3); margin-bottom: 8px; }
+.html { flex: 1; min-height: 360px; width: 100%; border: 0; }
+/* 正文在自己的框里滚，标题区不动：上沿渐隐，文字滚到标题下面时淡出，不会切掉半行 */
+.html.adapt {
+  background: transparent;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 20px); mask-image: linear-gradient(to bottom, transparent, #000 20px);
+}
+/* 设计过的邮件放在一张白纸上。纸里左右各留 12px，往外让出同样的 12px，字还是落在同一条左边线上 */
+.html.canvas {
+  flex-shrink: 0; width: calc(100% - 2 * (var(--gutter) - 12px)); margin: 8px calc(var(--gutter) - 12px) 16px;
+  border-radius: var(--r-l); background: var(--mail-canvas); color-scheme: light; box-shadow: 0 0 0 0.5px var(--border);
+}
+.text {
+  margin: 0; padding: 12px var(--gutter) 40px; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
+  font: 15px/1.7 var(--font); color: var(--text);
+}
+.mail :deep(.attachments) { padding: 4px var(--gutter) 12px; }
+.mail :deep(.placeholder.body) { padding: 12px var(--gutter); border-top: 0; }
 
 .empty { flex: 1; min-height: 0; overflow-y: auto; display: grid; place-items: center; padding: 32px; }
 .empty-inner { width: min(520px, 100%); display: flex; flex-direction: column; align-items: center; }
 .empty h2 { margin: 0; font-size: 17px; font-weight: 600; color: var(--text); }
 .lead { margin: 4px 0 24px; color: var(--text-3); }
+.show-list { margin: 12px 0 24px; }
+.show-list kbd { margin-left: 4px; }
 .cards { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
 .card {
   position: relative; display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 12px; row-gap: 2px;

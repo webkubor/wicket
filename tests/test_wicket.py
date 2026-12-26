@@ -609,6 +609,11 @@ class CodesOpTests(unittest.TestCase):
                 "Copyright © 2026 Cloudflare, Inc. 101 Townsend Street, San Francisco, CA 94107 www.cloudflare.com")
         self.assertEqual(self.mc.extract_codes(body), [])
 
+    def test_extract_codes_ignores_amounts_after_code_word(self):
+        self.assertEqual(self.mc.extract_codes("这款 code 工具今年卖了 3000 万元"), [])
+        self.assertEqual(self.mc.extract_codes("code 课程报名增长 1200%，年费 2400 元"), [])
+        self.assertEqual(self.mc.extract_codes("您的验证码 1000，充值 5000 元后生效"), ["1000"])
+
     def test_extract_codes_ignores_version_and_permission_numbers(self):
         # 实测真邮件（技术讨论订阅）：版本号的一截、chmod 权限位都不是验证码
         body = ("Skill: global/systematic-debugging (v20261124.144430, unmodified, 6/6 SHA-256 verified) for OTP\n"

@@ -17,6 +17,7 @@ export const KEYS = {
   digest: "D",
   redact: "⇧⌘H",
   sidebar: "⌃⌘S",
+  list: "⌃⌘L",
 } as const;
 
 /** 渲染时调用，文案随语言切换。 */
@@ -28,6 +29,7 @@ export const shortcutGroups = (): { title: string; items: { keys: string[]; labe
       { keys: ["⌘", "N"], label: L("写信", "New message") },
       { keys: ["⌘", "R"], label: L("刷新", "Refresh") },
       { keys: ["⌃", "⌘", "S"], label: L("收起 / 展开侧栏（也可以拖侧栏右边缘调宽度，双击恢复）", "Hide / show the sidebar (drag its right edge to resize, double-click to reset)") },
+      { keys: ["⌃", "⌘", "L"], label: L("收起 / 展开邮件列表，收起后用 J / K 换信", "Hide / show the message list; use J / K to switch messages") },
       { keys: ["/"], label: L("搜索邮件 / 搜索身份验证器", "Search mail / search authenticator") },
       { keys: ["T"], label: L("打开身份验证器", "Open authenticator") },
       { keys: ["D"], label: L("打开邮件日报", "Open mail digest") },

@@ -11,7 +11,7 @@ import { shooting, takeScreenshot } from "../screenshot";
 import { isEn, L, toggleLang } from "../i18n";
 
 // 整窗统一工具栏：左边是当前视图的标题，右边是写信、刷新、搜索和快捷键入口。整条可拖动窗口。
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   title: string;
   subtitle: string;
   /** 验证码、Agent 授权、欢迎页不提供搜索 */
@@ -23,8 +23,10 @@ const props = defineProps<{
   wide?: boolean;
   /** 侧栏收起时，左边让出系统的红黄绿三个按钮 */
   sidebarCollapsed?: boolean;
-}>();
-const emit = defineEmits<{ compose: []; refresh: []; search: [query: string, scope: Scope]; shortcuts: []; toggleSidebar: [] }>();
+  /** 当前页有邮件列表栏时给收起按钮：true 已收起，false 展开着，null 这一页没有列表栏 */
+  listCollapsed?: boolean | null;
+}>(), { listCollapsed: null });
+const emit = defineEmits<{ compose: []; refresh: []; search: [query: string, scope: Scope]; shortcuts: []; toggleSidebar: []; toggleList: [] }>();
 
 const query = ref(props.activeQuery);
 const SCOPES = computed<{ value: Scope; label: string }[]>(() => [
@@ -55,7 +57,7 @@ defineExpose({ focusSearch: () => { input.value?.focus(); input.value?.select();
 </script>
 
 <template>
-  <header class="toolbar" :class="{ wide, 'no-sidebar': sidebarCollapsed }" data-tauri-drag-region>
+  <header class="toolbar" :class="{ wide: wide || listCollapsed, 'no-sidebar': sidebarCollapsed }" data-tauri-drag-region>
     <div class="titles" data-tauri-drag-region>
       <button
         class="icon side-toggle" :class="{ lit: sidebarCollapsed }" :aria-expanded="!sidebarCollapsed"
@@ -63,6 +65,13 @@ defineExpose({ focusSearch: () => { input.value?.focus(); input.value?.select();
         :data-tip="sidebarCollapsed ? L(`展开侧栏（${KEYS.sidebar}）`, `Show sidebar (${KEYS.sidebar})`) : L(`收起侧栏（${KEYS.sidebar}）`, `Hide sidebar (${KEYS.sidebar})`)" data-tip-start
         @click="emit('toggleSidebar')"
       ><Icon name="sidebar" /></button>
+      <button
+        v-if="typeof listCollapsed === 'boolean'"
+        class="icon side-toggle list-toggle" :class="{ lit: listCollapsed }" :aria-expanded="!listCollapsed"
+        :aria-label="listCollapsed ? L('展开邮件列表', 'Show message list') : L('收起邮件列表', 'Hide message list')"
+        :data-tip="listCollapsed ? L(`展开邮件列表（${KEYS.list}）`, `Show message list (${KEYS.list})`) : L(`收起邮件列表（${KEYS.list}）`, `Hide message list (${KEYS.list})`)" data-tip-start
+        @click="emit('toggleList')"
+      ><Icon name="listPane" /></button>
       <div class="title-text" data-tauri-drag-region>
       <h1 v-redact="hasAddr(title)" data-tauri-drag-region>{{ title }}</h1>
       <div v-redact="hasAddr(subtitle)" class="sub" data-tauri-drag-region>{{ subtitle }}</div>
@@ -129,10 +138,12 @@ defineExpose({ focusSearch: () => { input.value?.focus(); input.value?.select();
 }
 :global(html.reduce-transparency .toolbar) { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--bg); }
 .toolbar.wide { grid-template-columns: minmax(0, auto) 1fr; }
-.titles { min-width: 0; padding: 0 16px 0 10px; display: flex; align-items: center; gap: 6px; transition: padding-left var(--dur) ease; }
+/* 窄窗口：标题栏不再占满列表那么宽，把地方让给搜索框，免得和右边的图标叠在一起 */
+@media (max-width: 1080px) { .toolbar { grid-template-columns: minmax(0, auto) minmax(0, 1fr); } }
+.titles { min-width: 0; padding: 0 16px 0 10px; display: flex; align-items: center; gap: 2px; transition: padding-left var(--dur) ease; }
 /* 侧栏收起后，系统的红黄绿按钮落在工具栏上：让出 78px */
 .no-sidebar .titles { padding-left: 78px; }
-.title-text { min-width: 0; flex: 1; }
+.title-text { min-width: 0; flex: 1; margin-left: 6px; }
 .side-toggle { flex: none; color: var(--text-3); }
 .side-toggle:hover { color: var(--text); }
 /* 侧栏收起后图标亮着：侧栏收在这里，点一下展开 */

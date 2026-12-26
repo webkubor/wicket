@@ -23,6 +23,7 @@ import AgentMailDialog from "./components/AgentMailDialog.vue";
 import LarkMailDialog from "./components/LarkMailDialog.vue";
 import TestmailDialog from "./components/TestmailDialog.vue";
 import { dragSidebarTo, resetSidebarWidth, SIDEBAR_MAX, SIDEBAR_MIN, sidebar, sidebarDragging, startSidebarDrag, toggleSidebar } from "./sidebarLayout";
+import { listCollapsed, toggleList } from "./listLayout";
 import AndroidDialog from "./components/AndroidDialog.vue";
 import AliasDialog from "./components/AliasDialog.vue";
 import UpdateDialog from "./components/UpdateDialog.vue";
@@ -166,6 +167,10 @@ const canMark = (m: { account: string; channel?: string }) => m.channel !== "age
 /** 整页的设置类视图（授权、身份验证器、日报）：不走邮件列表和阅读区。 */
 const libraryRef = ref<InstanceType<typeof LibraryView>>();
 const pageView = computed(() => view.value.kind === "library" || view.value.kind === "gate" || view.value.kind === "totp" || view.value.kind === "digest" || view.value.kind === "contacts");
+
+/** 这一页有没有可以收起的列表栏。只能去浏览器看信的测试邮箱，中间栏就是全部内容，不给收 */
+const hasList = computed(() => !pageView.value && !noAccounts.value && !(currentTestAddress.value && !currentTestAddress.value.readable));
+const listHidden = computed(() => hasList.value && listCollapsed.value);
 
 // ---------- 验证码：后台取一次最近的验证码邮件，列表行内显示码、空态卡片「复制最新验证码」都用它 ----------
 const recentCodes = ref<CodeMail[]>([]);
@@ -499,6 +504,7 @@ async function selectView(v: View, opts: { focusList?: boolean } = {}) {
 }
 
 function onSearch(q: string, scope: Scope) {
+  if (q) listCollapsed.value = false; // 搜索结果在列表里，收着就看不到
   if (q !== activeQuery.value || scope !== activeScope.value) {
     rememberList();
     closeReader();
@@ -672,7 +678,7 @@ function openFromList(m: MessageSummary) {
   const doc = document as Document & { startViewTransition?: (cb: () => Promise<void>) => { finished: Promise<void> } };
   const sel = CSS.escape(key);
   const row = document.querySelector<HTMLElement>(`[data-key="${sel}"] .swipe-body, .card[data-key="${sel}"]`);
-  if (!doc.startViewTransition || !row || key === openKey.value || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  if (!doc.startViewTransition || !row || listHidden.value || key === openKey.value || matchMedia("(prefers-reduced-motion: reduce)").matches) {
     openMessage(m);
     return;
   }
@@ -840,6 +846,12 @@ function onKeydown(e: KeyboardEvent) {
     toggleSidebar();
     return;
   }
+  // ⌃⌘L 收起 / 展开邮件列表
+  if (e.metaKey && e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "l") {
+    e.preventDefault();
+    if (hasList.value) toggleList();
+    return;
+  }
   if (showPalette.value) return;
   if (mod && e.key.toLowerCase() === "r") {
     e.preventDefault(); // 拦住 WebView 自带的整页刷新
@@ -900,6 +912,8 @@ function onKeydown(e: KeyboardEvent) {
       e.preventDefault();
       copyCode(code);
     }
+  } else if (listHidden.value && ["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
+    return; // 列表收着，不去移动看不见的光标
   } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     moveCursor(e.key === "ArrowDown" ? 1 : -1);
@@ -1380,8 +1394,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    class="app" :class="{ 'sidebar-collapsed': sidebar.collapsed, resizing: sidebarDragging }"
-    :style="{ '--sidebar-w': sidebar.collapsed ? '0px' : `${sidebar.width}px` }"
+    class="app" :class="{ 'sidebar-collapsed': sidebar.collapsed, 'list-collapsed': listHidden, resizing: sidebarDragging }"
+    :style="{ '--sidebar-w': sidebar.collapsed ? '0px' : `${sidebar.width}px`, ...(listHidden ? { '--list-w': '0px' } : {}) }"
   >
     <Atmosphere :mode="auroraMode" />
     <Sidebar
@@ -1432,7 +1446,9 @@ onBeforeUnmount(() => {
       :can-compose="accounts.length > 0"
       :wide="pageView || noAccounts"
       :sidebar-collapsed="sidebar.collapsed"
+      :list-collapsed="hasList ? listCollapsed : null"
       @toggle-sidebar="toggleSidebar"
+      @toggle-list="toggleList"
       @compose="startCompose()"
       @refresh="refresh"
       @search="onSearch"
@@ -1497,6 +1513,7 @@ onBeforeUnmount(() => {
     </section>
     <CodesView
       v-else-if="view.kind === 'codes'"
+      :inert="listHidden"
       :items="codeItems"
       :account-errors="accountErrors"
       :loading="listLoading"
@@ -1511,6 +1528,7 @@ onBeforeUnmount(() => {
     />
     <RepliesView
       v-else-if="view.kind === 'replies'"
+      :inert="listHidden"
       :items="replyItems"
       :account-errors="accountErrors"
       :loading="listLoading"
@@ -1538,6 +1556,7 @@ onBeforeUnmount(() => {
     </section>
     <MessageList
       v-else
+      :inert="listHidden"
       :items="items"
       :account-errors="accountErrors"
       :loading="listLoading"
@@ -1564,6 +1583,8 @@ onBeforeUnmount(() => {
     <Reader
       v-if="!pageView && !noAccounts"
       :has-open="!!opened"
+      :list-hidden="listHidden"
+      @show-list="listCollapsed = false"
       :summary="opened"
       :detail="detail"
       :loading="detailLoading"
@@ -1714,6 +1735,10 @@ onBeforeUnmount(() => {
 .app.resizing { transition: none; cursor: col-resize; user-select: none; }
 @media (prefers-reduced-motion: reduce) { .app { transition: none; } }
 .app :deep(.sidebar) { overflow: hidden; min-width: 0; }
+/* 邮件列表收起：和侧栏一样把这一栏的宽度收到 0，收完再隐藏，不留 1px 的边线；列表还在，展开时滚动位置不变 */
+.app :deep(.list-pane) { overflow: hidden; transition: visibility 0s; }
+.list-collapsed :deep(.list-pane) { visibility: hidden; transition: visibility 0s 220ms; }
+@media (prefers-reduced-motion: reduce) { .list-collapsed :deep(.list-pane) { transition: none; } }
 .side-resizer {
   grid-row: 1 / span 2; grid-column: 1; justify-self: end; z-index: 6;
   width: 7px; margin-right: -4px; cursor: col-resize; touch-action: none; outline: none;

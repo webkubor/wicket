@@ -3,7 +3,7 @@
 export type IconName =
   | "clip" | "compose" | "search" | "refresh" | "reply" | "replyAll" | "forward" | "markRead" | "markUnread" | "copy" | "up" | "down"
   | "inbox" | "key" | "shield" | "plus" | "more" | "close" | "command" | "check" | "at" | "chevron" | "palette"
-  | "authenticator" | "eye" | "eyeOff" | "scan" | "image" | "import" | "digest" | "trash" | "send" | "route" | "lang" | "star" | "bell" | "flask" | "sidebar" | "camera" | "sound" | "soundOff" | "play";
+  | "authenticator" | "eye" | "eyeOff" | "scan" | "image" | "import" | "digest" | "trash" | "send" | "route" | "lang" | "star" | "bell" | "flask" | "sidebar" | "listPane" | "camera" | "sound" | "soundOff" | "play";
 
 defineProps<{ name: IconName; size?: number }>();
 
@@ -28,6 +28,8 @@ const PATHS: Record<IconName, string> = {
   authenticator: "M8 1.8l5 1.9v4c0 3.1-2.1 5.4-5 6.5-2.9-1.1-5-3.4-5-6.5v-4zM10.7 7.7a2.7 2.7 0 11-5.4 0 2.7 2.7 0 015.4 0zM8 6.3v1.5l1 .8",
   camera: "M2.5 5.5h2l1-1.8h5l1 1.8h2a1 1 0 011 1v6a1 1 0 01-1 1h-11a1 1 0 01-1-1v-6a1 1 0 011-1zM10.2 9a2.2 2.2 0 11-4.4 0 2.2 2.2 0 014.4 0z",
   sidebar: "M2.5 3.5h11a1 1 0 011 1v7a1 1 0 01-1 1h-11a1 1 0 01-1-1v-7a1 1 0 011-1zM6 3.5v9M3.3 6h1.2M3.3 8h1.2",
+  // 三栏窗口，中间那栏画着几行字：邮件列表
+  listPane: "M2.5 3.5h11a1 1 0 011 1v7a1 1 0 01-1 1h-11a1 1 0 01-1-1v-7a1 1 0 011-1zM4.7 3.5v9M10 3.5v9M6.5 6h1.7M6.5 8h1.7M6.5 10h1.7",
   flask: "M6 1.8h4M6.6 1.8v4.1L2.9 12.2a1.2 1.2 0 001 1.9h8.2a1.2 1.2 0 001-1.9L9.4 5.9V1.8M4.5 9.6h7",
   eye: "M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8zM9.8 8a1.8 1.8 0 11-3.6 0 1.8 1.8 0 013.6 0z",
   eyeOff: "M2.5 2.5l11 11M6.6 4C7 3.9 7.5 3.8 8 3.8c4 0 6.2 4.2 6.2 4.2a11 11 0 01-1.6 2.1M10.6 11.7c-.8.3-1.6.5-2.6.5-4 0-6.2-4.2-6.2-4.2a11 11 0 012.4-2.9M6.8 6.8a1.8 1.8 0 002.4 2.4",

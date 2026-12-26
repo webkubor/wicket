@@ -49,3 +49,32 @@ describe("Toolbar sidebar toggle", () => {
     t.app.unmount();
   });
 });
+
+describe("Toolbar list toggle", () => {
+  const mountList = (listCollapsed?: boolean) => {
+    host = document.createElement("div");
+    let toggled = 0;
+    const app = createApp(Toolbar, {
+      title: "", subtitle: "", searchable: false, activeQuery: "", loading: false, canCompose: false, listCollapsed,
+      onToggleList: () => { toggled++; },
+    });
+    app.directive("redact", vRedact);
+    app.mount(host);
+    return { app, toggled: () => toggled, button: host.querySelector<HTMLButtonElement>(".list-toggle") };
+  };
+
+  it("says what it does and reports its state", () => {
+    const t = mountList(true);
+    expect(t.button!.getAttribute("aria-label")).toBe("展开邮件列表");
+    expect(t.button!.getAttribute("aria-expanded")).toBe("false");
+    t.button!.click();
+    expect(t.toggled()).toBe(1);
+    t.app.unmount();
+  });
+
+  it("is absent on pages without a message list", () => {
+    const t = mountList();
+    expect(t.button).toBeNull();
+    t.app.unmount();
+  });
+});
