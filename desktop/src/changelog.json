@@ -17,6 +17,14 @@
       "In formatted messages, Space now pages down instead of jumping to the next message, and shortcuts such as J, K and R keep working after you click into the text.",
       "Amounts and percentages are no longer mistaken for verification codes, and the search box no longer overlaps the icons in narrow windows.",
       "Agent Mail no longer shows “sign-in expired” in the app while agents can still read it."
+    ],
+    "site": [
+      { "title": "邮件列表能收起", "text": "点工具栏按钮或按 ⌃⌘L，整个窗口都用来读信。" },
+      { "title": "读信更舒服", "text": "标题和正文左边对齐，行宽、段距、表格重新排过。" }
+    ],
+    "site_en": [
+      { "title": "Hide the message list", "text": "Click the toolbar button or press ⌃⌘L to give the whole window to reading." },
+      { "title": "Easier to read", "text": "Titles and text share one left edge, with better line length, spacing and tables." }
     ]
   },
   {

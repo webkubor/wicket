@@ -192,13 +192,14 @@ HTML 邮件放在禁用脚本的 sandbox iframe 里显示。
 - 更新地址取自 `src-tauri/tauri.conf.json` 的 `plugins.updater.endpoints`，用同一配置里的公钥验签。
 - 更新日志唯一来源是 `src/changelog.json`，界面和 Release 说明都用它。
 
-发版：改 `tauri.conf.json`、`src-tauri/Cargo.toml`、`package.json` 三处版本号，在 `src/changelog.json` 最前面写这一版，`CHANGELOG.md` 也加一节，然后：
+发版：在 `src/changelog.json` 最前面写这一版（`site` / `site_en` 是官网「最近更新」的两条介绍），然后：
 
 ```bash
-node ../site/scripts/sync-release.mjs   # 把版本号和发布日期同步到官网、README、llms.txt
-./scripts/release.sh            # 只构建、签名、生成 latest.json，不发布
-./scripts/release.sh --publish  # 向 R2 上传更新包、签名和清单
+./scripts/ship.sh            # 演练：同步版本号和官网、跑全部测试、构建签名，不提交不发布
+./scripts/ship.sh --publish  # 在 main 上正式发：提交、推送、打标签、发安装包、部署官网、核对线上
 ```
+
+其余的版本号、日期、README、官网、`CHANGELOG.md` 都由脚本改，不用手动。中途断了重跑同一条命令即可。
 
 签名私钥只在本机钥匙串（服务 `wicket-updater`，账户 `signing-key`）。改名前存在旧服务名下的，要么在「钥匙串访问」里迁过去，要么发版时设 `WICKET_UPDATER_SERVICE=<旧服务名>`。丢了它，已装的 App 收不到后续更新，请另外备份。
 

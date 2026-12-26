@@ -9,9 +9,7 @@
 #   ./scripts/release.sh            只构建和生成产物，打印要发的内容（默认）
 #   ./scripts/release.sh --publish  构建后将产物和更新清单上传至 R2
 #
-# 发版前：改 src-tauri/tauri.conf.json、src-tauri/Cargo.toml、package.json 的 version，
-# 并在 src/changelog.json 最前面加这个版本的更新日志（界面和 Release 说明都用它），CHANGELOG.md 也加一节，
-# 然后跑 node ../site/scripts/sync-release.mjs，把版本号和发布日期同步到官网、README、llms.txt。
+# 平时发版用 ship.sh，它会同步版本号、跑测试，再调用这里。
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

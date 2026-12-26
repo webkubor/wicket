@@ -42,5 +42,6 @@ python3 scripts/check-sensitive.py staged
    - 根目录 `llms.txt` 与 `site/llms.txt` 必须完全一致。
    - 页面中的版本号必须与 `desktop/src-tauri/tauri.conf.json` 一致。
 3. **发布与部署**：
+   - App 发版只写 `desktop/src/changelog.json` 第一条，再跑 `desktop/scripts/ship.sh`（演练）和 `ship.sh --publish`（main 上正式发），不手改版本号和日期。
    - 官网发布仅使用 `bash site/scripts/deploy.sh`（先 `--check` 校验白名单 staging 目录再推 `--branch main`）。
    - `site/assets/video/*.mp4` 禁止入库，仅作为外部发布素材。

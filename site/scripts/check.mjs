@@ -6,7 +6,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { release, releaseLine, RELEASE_LINE, LASTMOD } from "./release-info.mjs";
+import { newsHtml, release, releaseLine, RELEASE_LINE, LASTMOD } from "./release-info.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SITE = join(ROOT, "site");
@@ -112,7 +112,8 @@ for (const f of ["assets/og.png", "assets/og-en.png"]) {
 }
 
 // 12. 页面上写的版本号、发布日期都和 App 一致（发版后忘了跑 sync-release.mjs 就报出来）
-const { version: appVersion, date: releaseDate } = release(ROOT);
+const appRelease = release(ROOT);
+const { version: appVersion, date: releaseDate } = appRelease;
 for (const page of PAGES) {
   const html = readFileSync(join(SITE, page), "utf8");
   const seen = new Set([
@@ -123,6 +124,7 @@ for (const page of PAGES) {
   ]);
   if (!html.includes("data-version")) bad(page, "缺「最近更新」的版本号（data-version）");
   for (const v of seen) if (v !== appVersion) bad(page, `版本号 ${v} 和 App 的 ${appVersion} 不一致`);
+  if (!html.includes(newsHtml(page, appRelease))) bad(page, "「最近更新」的介绍和更新日志里的 site / site_en 不一致；跑 node site/scripts/sync-release.mjs");
   const line = RELEASE_LINE[page].exec(html)?.[0];
   if (line !== releaseLine(page, releaseDate)) bad(page, `发布日期写的是「${line ?? "（没找到）"}」，更新日志里 ${appVersion} 是 ${releaseDate}；跑 node site/scripts/sync-release.mjs`);
 }
