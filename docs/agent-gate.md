@@ -96,6 +96,8 @@ Agent 只能经 `wicket mcp --agent <名字>` 这个 MCP 入口读写，每一�
 | antigravity | `~/.gemini/antigravity/mcp_config.json` | JSON `mcpServers` |
 | opencode | `~/.config/opencode/opencode.json` | JSON `mcp`（command 是数组） |
 | hermes | `~/.hermes/config.yaml` | YAML `mcp_servers:` |
+| alma | `~/.config/alma/mcp.json` | JSON `mcpServers` |
+| openclaw | `~/.openclaw/openclaw.json` | JSON `mcp.servers` |
 | goose | `~/.config/goose/config.yaml` | YAML `extensions:` |
 | kiro | `~/.kiro/settings/mcp.json` | JSON `mcpServers` |
 | windsurf | `~/.codeium/windsurf/mcp_config.json` | JSON `mcpServers` |

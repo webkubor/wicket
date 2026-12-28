@@ -812,6 +812,10 @@ AGENT_DEFS = [
      "skills_dir": "~/.config/opencode/skills", "bins": ["opencode"], "apps": []},
     {"id": "hermes", "label": "Hermes", "fmt": "yaml-hermes", "config": "~/.hermes/config.yaml",
      "skills_dir": "~/.hermes/skills", "bins": ["hermes"], "apps": []},
+    {"id": "alma", "label": "Alma", "fmt": "json-mcpServers", "config": "~/.config/alma/mcp.json",
+     "skills_dir": "~/.config/alma/skills", "bins": ["alma"], "apps": ["/Applications/Alma.app"]},
+    {"id": "openclaw", "label": "OpenClaw", "fmt": "json-zcode", "config": "~/.openclaw/openclaw.json",
+     "skills_dir": "~/.openclaw/skills", "bins": ["openclaw"], "apps": []},
     {"id": "goose", "label": "Goose", "fmt": "yaml-goose", "config": "~/.config/goose/config.yaml",
      "skills_dir": "~/.config/goose/skills", "bins": ["goose"], "apps": ["/Applications/Goose.app"]},
     {"id": "kiro", "label": "Kiro", "fmt": "json-mcpServers", "config": "~/.kiro/settings/mcp.json",
@@ -1095,8 +1099,15 @@ def connect_agent(agent_id: str, agent_name: str | None = None) -> dict:
     if fmt in ("json-mcpServers", "json-opencode", "json-zcode"):
         data = _read_json(path)
         if fmt == "json-zcode":
-            root = data.get("mcp") if isinstance(data.get("mcp"), dict) else {}
-            root.setdefault("servers", {})[SERVER_NAME] = {"command": cmd, "args": args}
+            root = data.get("mcp")
+            if not isinstance(root, dict):
+                root = {}
+                data["mcp"] = root
+            servers = root.get("servers")
+            if not isinstance(servers, dict):
+                servers = {}
+                root["servers"] = servers
+            servers[SERVER_NAME] = {"command": cmd, "args": args}
         elif fmt == "json-mcpServers":
             entry = {"command": cmd, "args": args}
             if agent_id == "claude-code":

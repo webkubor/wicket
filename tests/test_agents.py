@@ -158,6 +158,34 @@ class AgentLinkTests(unittest.TestCase):
         G.disconnect_agent("hermes")
         self.assertEqual(p.read_text(), orig)
 
+    def test_alma_mcp_json(self):
+        p = self.write(".config/alma/mcp.json", json.dumps({"mcpServers": {"computer-use": {"command": "alma"}}}))
+        self.assertEqual(self.agent("alma")["status"], "not_connected")
+        info = G.connect_agent("alma")
+        self.assertEqual((info["status"], info["agent_names"]), ("connected", ["alma"]))
+        data = json.loads(p.read_text())
+        self.assertEqual(data["mcpServers"]["mail"]["args"], ["mcp", "--agent", "alma"])
+        self.assertEqual(data["mcpServers"]["computer-use"], {"command": "alma"})
+        self.assertTrue((self.h / ".config/alma/skills/wicket/SKILL.md").is_file())
+        info = G.disconnect_agent("alma")
+        self.assertEqual(info["status"], "not_connected")
+        self.assertEqual(json.loads(p.read_text()), {"mcpServers": {"computer-use": {"command": "alma"}}})
+
+    def test_openclaw_config_under_mcp_servers(self):
+        p = self.write(".openclaw/openclaw.json", json.dumps({"theme": "dark"}))
+        self.assertEqual(self.agent("openclaw")["status"], "not_connected")
+        info = G.connect_agent("openclaw")
+        self.assertEqual((info["status"], info["agent_names"]), ("connected", ["openclaw"]))
+        data = json.loads(p.read_text())
+        self.assertEqual(data["mcp"]["servers"]["mail"], {
+            "command": str(self.h / ".local/bin/wicket"), "args": ["mcp", "--agent", "openclaw"],
+        })
+        self.assertEqual(data["theme"], "dark")
+        self.assertTrue((self.h / ".openclaw/skills/wicket/SKILL.md").is_file())
+        info = G.disconnect_agent("openclaw")
+        self.assertEqual(info["status"], "not_connected")
+        self.assertEqual(json.loads(p.read_text()), {"theme": "dark", "mcp": {"servers": {}}})
+
     def test_goose_yaml_without_section(self):
         p = self.write(".config/goose/config.yaml", "GOOSE_MODEL: x\n")
         G.connect_agent("goose")

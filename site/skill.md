@@ -30,7 +30,7 @@ Wicket 是人和 AI Agent 共用的 Mac 邮箱 App：你走大门，AI 走小门
    wicket gate agents --json
    wicket gate connect --agent <agent-id>
    ```
-   内置支持的 `<agent-id>`：`claude-code`、`claude-desktop`、`codex`、`cursor`、`gemini`、`antigravity`、`opencode`、`hermes`、`goose`、`kiro`、`windsurf`、`zcode`、`dsh`。
+   内置支持的 `<agent-id>`：`claude-code`、`claude-desktop`、`codex`、`cursor`、`gemini`、`antigravity`、`opencode`、`hermes`、`alma`、`openclaw`、`goose`、`kiro`、`windsurf`、`zcode`、`dsh`。
 3. **重载 MCP**：新写入 MCP 配置后，提示用户重启或重载当前 Agent 会话，让 `mail` MCP 工具生效。
 4. **安全提醒（可选但推荐）**：小门是策略层，如需更严格隔离，建议用户在 Agent 权限配置中禁止直接执行 `wicket` 和 `security` shell 命令，只保留 MCP 通道。
 

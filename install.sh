@@ -31,6 +31,8 @@ FRAMEWORKS=(
   "dsh:.dsh/skills"
   "magpie:.config/magpie/library/skills"
   "hermes:.hermes/skills"
+  "alma:.config/alma/skills"
+  "openclaw:.openclaw/skills"
   "gemini:.gemini/config/skills"
   "antigravity:.gemini/antigravity-cli/skills"
 )

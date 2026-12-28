@@ -65,6 +65,8 @@ FRAMEWORKS=(
   "opencode:.config/opencode/skills"
   "gemini:.gemini/config/skills"
   "hermes:.hermes/skills"
+  "alma:.config/alma/skills"
+  "openclaw:.openclaw/skills"
   "goose:.config/goose/skills"
   "dsh:.dsh/skills"
   "antigravity:.gemini/antigravity-cli/skills"
