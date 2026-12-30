@@ -138,7 +138,7 @@ Issues and PRs welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report
 
 ## Privacy & Open Source
 
-Wicket was designed from day one to protect your privacy: mail passwords and 2FA secrets stay in the macOS Keychain, mail connects directly over IMAP with no relay server, no telemetry, and no private feedback API. Both the desktop app and CLI are open source under the [MIT license](LICENSE) so anyone can audit every line.
+Wicket was designed from day one to protect your privacy: mail passwords and 2FA secrets stay in the macOS Keychain, mail connects directly over IMAP with no relay server, and there is no private feedback API. The desktop app counts anonymous active devices only—no mail content, account info, or device IDs, and you can turn it off in Settings (or set `DO_NOT_TRACK=1`). The receiving server sees the request source IP at the network layer but does not store it; the CLI, MCP server, and background mail checks never report. Both the desktop app and CLI are open source under the [MIT license](LICENSE) so anyone can audit every line.
 
 - **Feature requests & bugs**: open a [GitHub Issue](https://github.com/webkubor/wicket/issues)
 - **Support the project**: if Wicket helps you, a Star on GitHub helps more privacy-conscious people discover and trust it

@@ -4771,6 +4771,7 @@ dependencies = [
  "objc2-user-notifications",
  "objc2-web-kit",
  "rcgen",
+ "reqwest",
  "ring",
  "rustls",
  "serde",

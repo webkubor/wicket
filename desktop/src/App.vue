@@ -28,6 +28,8 @@ import { listCollapsed, toggleList } from "./listLayout";
 import AndroidDialog from "./components/AndroidDialog.vue";
 import AliasDialog from "./components/AliasDialog.vue";
 import UpdateDialog from "./components/UpdateDialog.vue";
+import TelemetryNotice from "./components/TelemetryNotice.vue";
+import { acknowledgeTelemetryNotice, initTelemetry, noteUserActivity, showTelemetryNotice } from "./telemetry";
 import { CHANGELOG, checkForUpdate, currentVersion, markSeen, pendingWhatsNew, skipVersion, type AvailableUpdate, type ChangelogEntry } from "./updates";
 import AccountCheck from "./components/AccountCheck.vue";
 import Toolbar from "./components/Toolbar.vue";
@@ -259,6 +261,21 @@ async function openNotice(id: string) {
 
 function onAppFocus() {
   if (!nativeMac && lastNotice) void openNotice(lastNotice);
+}
+
+function onUserActivity() {
+  noteUserActivity();
+}
+
+async function onTelemetryNoticeDone(enabled: boolean) {
+  try {
+    const st = await acknowledgeTelemetryNotice(enabled);
+    if (!st.enabled && !st.dnt) {
+      showToast(L("已关闭匿名统计使用人数", "Anonymous active device count off"));
+    }
+  } catch {
+    // 忽略异常，避免卡住界面
+  }
 }
 
 async function checkNotifications(test = false) {
@@ -1379,6 +1396,7 @@ onMounted(() => {
     }
   }, 5000);
   initUpdates();
+  void initTelemetry(appFocused);
   mailWatcher.start();
   if (nativeMac) {
     void import("@tauri-apps/api/event").then(({ listen }) =>
@@ -1387,11 +1405,15 @@ onMounted(() => {
   }
   if (notifySettings.enabled) void checkNotifications();
   window.addEventListener("focus", onAppFocus);
+  window.addEventListener("pointerdown", onUserActivity, { passive: true });
+  window.addEventListener("keydown", onUserActivity, { passive: true });
 });
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
   stopMailKeys?.();
   window.removeEventListener("focus", onAppFocus);
+  window.removeEventListener("pointerdown", onUserActivity);
+  window.removeEventListener("keydown", onUserActivity);
   stopNoticeClicks?.();
   mailWatcher.stop();
   clearTimeout(warmTimer);
@@ -1731,6 +1753,10 @@ onBeforeUnmount(() => {
       @close="closeUpdateDialog"
       @later="updateDialog = null"
       @skip="(v) => { skipVersion(v); update = null; updateDialog = null; }"
+    />
+    <TelemetryNotice
+      v-if="showTelemetryNotice && !currentApproval && !updateDialog"
+      @done="onTelemetryNoticeDone"
     />
     <Transition name="toast">
       <div v-if="toast" class="toast glass" role="status">{{ toast }}</div>

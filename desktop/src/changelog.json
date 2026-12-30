@@ -7,14 +7,18 @@
     "items": [
       "侧栏「我的回信」改为「已发送」：各账号最近发出的信都在这里，自己新写的信也有，点开看正文。",
       "顶上可以切到「回信」，只看回复别人的信，照旧标出对方回没回。Agent 写的新邮件还在等你确认时，也会列在这里。",
+      "Agent 接入新增支持 Alma 与 OpenClaw。",
       "App 改用自带的命令行，和界面一起更新。电脑上另外装过旧版命令行的，升级后不会再报错。",
-      "没打开邮件时的背景重做了：光从窗口顶上柔和地照下来，不再有一块块暗斑，星点也不会落到卡片和文字后面。"
+      "没打开邮件时的背景重做了：光从窗口顶上柔和地照下来，不再有一块块暗斑，星点也不会落到卡片和文字后面。",
+      "桌面端新增匿名活跃设备数统计：仅上报项目名、一次性随机事件 ID、活跃周期（日 / 周 / 月 / 首次）与应用版本，不含邮箱、账号数量、邮件内容和设备编号；接收服务会看到来源 IP 但不保存。首次打开会先弹出说明并可直接关闭，之后随时可在工具栏「设置」或 ⌘K 里关闭，也支持 DO_NOT_TRACK=1。命令行、MCP 服务与后台收信均不上报。"
     ],
     "items_en": [
       "“My replies” in the sidebar is now “Sent”: recent mail you sent from every account, including new messages, ready to open.",
       "Switch to Replies at the top to see only your replies and who wrote back. New emails written by agents that still need your approval are listed here too.",
+      "Added built-in agent detection and one-click MCP setup for Alma and OpenClaw.",
       "The app now uses its built-in command line, so both update together. An older separately installed copy no longer causes errors after an upgrade.",
-      "The empty-state background is redrawn: soft light from the top instead of dark blotches, and no more stars behind cards and text."
+      "The empty-state background is redrawn: soft light from the top instead of dark blotches, and no more stars behind cards and text.",
+      "Added an opt-out anonymous active device count in the desktop app: sends only the project name, a one-time random event ID, the active period (day / week / month / new), and app version—no addresses, account counts, mail content, or device IDs. The receiving server sees the source IP but does not store it. A first-run notice explains this and lets you turn it off immediately before anything is sent; you can also toggle it anytime under Settings or ⌘K, or set DO_NOT_TRACK=1. The CLI, MCP server, and background mail checks never report."
     ],
     "site": [
       {
@@ -22,8 +26,8 @@
         "text": "侧栏新增「已发送」，各账号最近发出的信放在一起。"
       },
       {
-        "title": "一键只看回信",
-        "text": "切到「回信」，看对方有没有回你。"
+        "title": "匿名活跃统计与透明说明",
+        "text": "只统计匿名活跃设备数，不含邮件、账号和设备编号，首次打开先说明并可在设置里随时关闭。"
       }
     ],
     "site_en": [
@@ -32,8 +36,8 @@
         "text": "The new Sent view gathers recent outgoing mail from every account."
       },
       {
-        "title": "Just your replies",
-        "text": "Switch to Replies to see who has written back."
+        "title": "Transparent anonymous active count",
+        "text": "Counts anonymous active devices only—no mail, accounts, or device IDs—with a first-run notice and a Settings toggle."
       }
     ]
   },
@@ -57,12 +61,24 @@
       "Agent Mail no longer shows “sign-in expired” in the app while agents can still read it."
     ],
     "site": [
-      { "title": "邮件列表能收起", "text": "点工具栏按钮或按 ⌃⌘L，整个窗口都用来读信。" },
-      { "title": "读信更舒服", "text": "标题和正文左边对齐，行宽、段距、表格重新排过。" }
+      {
+        "title": "邮件列表能收起",
+        "text": "点工具栏按钮或按 ⌃⌘L，整个窗口都用来读信。"
+      },
+      {
+        "title": "读信更舒服",
+        "text": "标题和正文左边对齐，行宽、段距、表格重新排过。"
+      }
     ],
     "site_en": [
-      { "title": "Hide the message list", "text": "Click the toolbar button or press ⌃⌘L to give the whole window to reading." },
-      { "title": "Easier to read", "text": "Titles and text share one left edge, with better line length, spacing and tables." }
+      {
+        "title": "Hide the message list",
+        "text": "Click the toolbar button or press ⌃⌘L to give the whole window to reading."
+      },
+      {
+        "title": "Easier to read",
+        "text": "Titles and text share one left edge, with better line length, spacing and tables."
+      }
     ]
   },
   {

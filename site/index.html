@@ -126,7 +126,7 @@
       "name": "Wicket 免费开源吗？为什么说它更保护隐私？",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Wicket 免费，采用 MIT 许可证开源，桌面端和命令行源码全部公开在 GitHub。它创立之初就是为了保护隐私而设计的：密码和动态码存在本机 macOS 钥匙串，邮件直连邮箱服务器，不经过作者服务器，也不上报使用统计。因为开源，你可以直接核查代码放心使用；提功能或报 Bug 直接去 GitHub Issues 提交即可。"
+        "text": "Wicket 免费，采用 MIT 许可证开源，桌面端和命令行源码全部公开在 GitHub。它创立之初就是为了保护隐私而设计的：密码和动态码存在本机 macOS 钥匙串，邮件直连邮箱服务器，不经过作者服务器。桌面端只统计匿名活跃设备数，不含邮件和账号，不上传设备编号，可在设置里关闭（也支持 DO_NOT_TRACK=1）；接收服务仍会看到网络请求的来源 IP，但不保存；命令行、MCP 服务和后台收信均不上报。因为开源，你可以直接核查代码放心使用；提功能或报 Bug 直接去 GitHub Issues 提交即可。"
       }
     },
     {
@@ -301,12 +301,12 @@
     <div class="sec-head center" data-reveal>
       <span class="kicker">MIT 开源</span>
       <h2>代码全部公开，隐私不用靠猜</h2>
-      <p>Wicket 创立之初就是为了保护隐私而设计的。桌面端和命令行源码全部开源在 GitHub，没有云端中转，也不收集使用数据——你不用轻信口头承诺，每一行都能自己验证。</p>
+      <p>Wicket 创立之初就是为了保护隐私而设计的。桌面端和命令行源码全部开源在 GitHub，没有云端中转；桌面端只统计匿名活跃设备数，不含邮件和账号，不上传设备编号，可随时关闭（接收服务仍会看到网络请求的来源 IP，但不保存）——你不用轻信口头承诺，每一行都能自己验证。</p>
     </div>
     <ul class="oss-grid" data-reveal>
       <li><b>为保护隐私而生</b>邮箱密码和动态码只存本机钥匙串，IMAP 直连邮箱，不经过作者服务器。</li>
       <li><b>开源可查，放心使用</b>MIT 许可证，桌面端和命令行代码全在 GitHub。读了什么、发了什么请求，翻源码一眼就能确认。</li>
-      <li><b>提功能报 Bug，直接去 GitHub</b>不做私有反馈接口，也不悄悄上报日志。提功能或报 Bug 直接在 GitHub Issues 开单，公开透明。</li>
+      <li><b>提功能报 Bug，直接去 GitHub</b>不做私有反馈接口，不上传邮件或日志。匿名活跃设备数统计可在设置里关闭，提功能或报 Bug 直接在 GitHub Issues 开单，公开透明。</li>
     </ul>
     <div class="oss-actions" data-reveal>
       <a class="btn primary" href="https://github.com/webkubor/wicket">
@@ -333,7 +333,7 @@
     </div>
     <ul class="news" data-reveal>
       <li><b>能看到自己发出的信</b>侧栏新增「已发送」，各账号最近发出的信放在一起。</li>
-      <li><b>一键只看回信</b>切到「回信」，看对方有没有回你。</li>
+      <li><b>匿名活跃统计与透明说明</b>只统计匿名活跃设备数，不含邮件、账号和设备编号，首次打开先说明并可在设置里随时关闭。</li>
     </ul>
     <div class="cta" style="justify-content:center;margin-top:24px">
       <a class="btn" href="https://wicket-updates.webkubor.online/">订阅版本更新邮件</a>
@@ -499,7 +499,7 @@ args = ["mcp", "--agent", "codex"]</code></pre></div>
       </details>
       <details>
         <summary>Wicket 免费开源吗？为什么说它更保护隐私？</summary>
-        <p>Wicket 免费，采用 MIT 许可证开源，桌面端和命令行源码全部公开在 GitHub。它创立之初就是为了保护隐私而设计的：密码和动态码存在本机 macOS 钥匙串，邮件直连邮箱服务器，不经过作者服务器，也不上报使用统计。因为开源，你可以直接核查代码放心使用；提功能或报 Bug 直接去 GitHub Issues 提交即可。</p>
+        <p>Wicket 免费，采用 MIT 许可证开源，桌面端和命令行源码全部公开在 GitHub。它创立之初就是为了保护隐私而设计的：密码和动态码存在本机 macOS 钥匙串，邮件直连邮箱服务器，不经过作者服务器。桌面端只统计匿名活跃设备数，不含邮件和账号，不上传设备编号，可在设置里关闭（也支持 DO_NOT_TRACK=1）；接收服务仍会看到网络请求的来源 IP，但不保存；命令行、MCP 服务和后台收信均不上报。因为开源，你可以直接核查代码放心使用；提功能或报 Bug 直接去 GitHub Issues 提交即可。</p>
       </details>
       <details>
         <summary>Wicket 支持哪些邮箱？支持 Outlook 或 Exchange 吗？</summary>

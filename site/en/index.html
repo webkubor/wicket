@@ -126,7 +126,7 @@
       "name": "Is Wicket free and open source? Why is it better for privacy?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Wicket is free and open source under the MIT license, with both the desktop app and CLI source public on GitHub. It was designed from day one to protect your privacy: passwords and 2FA secrets live in the macOS Keychain, mail connects directly over IMAP with no relay server, and there is no telemetry. Because it is open source, you can inspect the code yourself, and feature requests or bug reports go straight to GitHub Issues."
+        "text": "Wicket is free and open source under the MIT license, with both the desktop app and CLI source public on GitHub. It was designed from day one to protect your privacy: passwords and 2FA secrets live in the macOS Keychain, and mail connects directly over IMAP with no relay server. The desktop app counts anonymous active devices only—no mail content, accounts, or device IDs, and you can turn it off in Settings (or with DO_NOT_TRACK=1). The receiving server sees the request source IP at the network layer but does not store it, and the CLI, MCP server, and background mail checks never report. Because it is open source, you can inspect the code yourself, and feature requests or bug reports go straight to GitHub Issues."
       }
     },
     {
@@ -301,12 +301,12 @@
     <div class="sec-head center" data-reveal>
       <span class="kicker">MIT Open Source</span>
       <h2>Every line is public. Don't take privacy on faith.</h2>
-      <p>Wicket was designed from day one to protect your privacy. Both the desktop app and CLI are open source on GitHub—no relay server, no telemetry—so you can inspect the code yourself instead of trusting promises.</p>
+      <p>Wicket was designed from day one to protect your privacy. Both the desktop app and CLI are open source on GitHub with no relay server. The desktop app counts anonymous active devices only—no mail or accounts, no device IDs, easy to turn off (the receiving server sees the request source IP but does not store it)—so you can inspect the code yourself instead of trusting promises.</p>
     </div>
     <ul class="oss-grid" data-reveal>
       <li><b>Built for privacy from day one</b>Mail passwords and 2FA secrets stay in your macOS Keychain. Wicket connects directly to your provider over IMAP—no middleman server, no privacy exposure.</li>
       <li><b>Open source, verifiable by anyone</b>Released under the MIT license with full desktop and CLI source on GitHub. Check what it reads, stores, or connects to whenever you want.</li>
-      <li><b>Feature requests and bugs live on GitHub</b>No private feedback API, no silent telemetry. Suggest features or report bugs directly on GitHub Issues, out in the open.</li>
+      <li><b>Feature requests and bugs live on GitHub</b>No private feedback API, no hidden log uploads. Anonymous active device counting can be turned off in Settings, and feature requests or bug reports go straight to GitHub Issues.</li>
     </ul>
     <div class="oss-actions" data-reveal>
       <a class="btn primary" href="https://github.com/webkubor/wicket">
@@ -333,7 +333,7 @@
     </div>
     <ul class="news" data-reveal>
       <li><b>See the mail you sent</b>The new Sent view gathers recent outgoing mail from every account.</li>
-      <li><b>Just your replies</b>Switch to Replies to see who has written back.</li>
+      <li><b>Transparent anonymous active count</b>Counts anonymous active devices only—no mail, accounts, or device IDs—with a first-run notice and a Settings toggle.</li>
     </ul>
     <div class="cta" style="justify-content:center;margin-top:24px">
       <a class="btn" href="https://wicket-updates.webkubor.online/?en">Get release emails</a>
@@ -499,7 +499,7 @@ args = ["mcp", "--agent", "codex"]</code></pre></div>
       </details>
       <details>
         <summary>Is Wicket free and open source? Why is it better for privacy?</summary>
-        <p>Wicket is free and open source under the MIT license, with both the desktop app and CLI source public on GitHub. It was designed from day one to protect your privacy: passwords and 2FA secrets live in the macOS Keychain, mail connects directly over IMAP with no relay server, and there is no telemetry. Because it is open source, you can inspect the code yourself, and feature requests or bug reports go straight to GitHub Issues.</p>
+        <p>Wicket is free and open source under the MIT license, with both the desktop app and CLI source public on GitHub. It was designed from day one to protect your privacy: passwords and 2FA secrets live in the macOS Keychain, and mail connects directly over IMAP with no relay server. The desktop app counts anonymous active devices only—no mail content, accounts, or device IDs, and you can turn it off in Settings (or with DO_NOT_TRACK=1). The receiving server sees the request source IP at the network layer but does not store it, and the CLI, MCP server, and background mail checks never report. Because it is open source, you can inspect the code yourself, and feature requests or bug reports go straight to GitHub Issues.</p>
       </details>
       <details>
         <summary>Which mail providers does Wicket support? Outlook or Exchange?</summary>
