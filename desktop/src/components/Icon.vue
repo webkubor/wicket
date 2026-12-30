@@ -3,7 +3,7 @@
 export type IconName =
   | "clip" | "compose" | "search" | "refresh" | "reply" | "replyAll" | "forward" | "markRead" | "markUnread" | "copy" | "up" | "down"
   | "inbox" | "key" | "shield" | "plus" | "more" | "close" | "command" | "check" | "at" | "chevron" | "palette"
-  | "authenticator" | "eye" | "eyeOff" | "scan" | "image" | "import" | "digest" | "trash" | "send" | "route" | "lang" | "star" | "bell" | "flask" | "sidebar" | "listPane" | "camera" | "sound" | "soundOff" | "play";
+  | "authenticator" | "eye" | "eyeOff" | "scan" | "image" | "import" | "digest" | "trash" | "send" | "route" | "lang" | "star" | "bell" | "flask" | "sidebar" | "listPane" | "camera" | "sound" | "soundOff" | "play" | "settings";
 
 defineProps<{ name: IconName; size?: number }>();
 
@@ -56,6 +56,8 @@ const PATHS: Record<IconName, string> = {
   chevron: "M4.5 6.5L8 10l3.5-3.5",
   star: "M8 2.2l1.75 3.6 3.95.55-2.87 2.78.69 3.94L8 11.2l-3.52 1.87.69-3.94L2.3 6.35l3.95-.55z",
   lang: "M1.8 3.4h6.4M5 1.8v1.6M6.8 3.4c-.5 2.6-2 4.5-4.5 5.6M3.4 5.2c.8 1.6 2.1 2.8 3.8 3.5M8.6 14.2l2.6-6.4 2.6 6.4M9.5 12.1h3.4",
+  // 三条滑杆：设置
+  settings: "M2.5 4.2h11M2.5 8h11M2.5 11.8h11M5.5 2.6v3.2M10.5 6.4v3.2M6.8 10.2v3.2",
 };
 </script>
 

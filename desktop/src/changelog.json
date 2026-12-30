@@ -1,5 +1,29 @@
 [
   {
+    "version": "0.20.0",
+    "date": "2026-12-30",
+    "title": "「已发送」视图与可关闭的匿名活跃统计",
+    "title_en": "Sent view and opt-out anonymous active count",
+    "items": [
+      "桌面端新增匿名活跃设备数统计：仅上报项目名、一次性随机事件 ID、活跃周期（日 / 周 / 月 / 首次）与应用版本，不含邮箱、账号数量、邮件内容和设备编号；接收服务会看到来源 IP 但不保存。首次打开会先弹出说明并可直接关闭，之后随时可在工具栏「设置」或 ⌘K 里关闭，也支持 DO_NOT_TRACK=1。命令行、MCP 服务与后台收信均不上报。",
+      "「我的回信」改为「已发送」，新写的邮件与回复都能集中查看，并可筛选全部或回信。",
+      "Agent 接入新增支持 Alma 与 OpenClaw。"
+    ],
+    "items_en": [
+      "Added an opt-out anonymous active device count in the desktop app: sends only the project name, a one-time random event ID, the active period (day / week / month / new), and app version—no addresses, account counts, mail content, or device IDs. The receiving server sees the source IP but does not store it. A first-run notice explains this and lets you turn it off immediately before anything is sent; you can also toggle it anytime under Settings or ⌘K, or set DO_NOT_TRACK=1. The CLI, MCP server, and background mail checks never report.",
+      "Renamed My Replies to Sent so both newly composed emails and replies appear in one place, with a filter for all sent mail or replies.",
+      "Added built-in agent detection and one-click MCP setup for Alma and OpenClaw."
+    ],
+    "site": [
+      { "title": "匿名活跃统计与透明说明", "text": "只统计匿名活跃设备数，不含邮件、账号和设备编号，首次打开先说明并可在设置里随时关闭。" },
+      { "title": "「已发送」与更多 Agent", "text": "新写的信和回信都能在「已发送」查看，并新增 Alma 和 OpenClaw 一键接入。" }
+    ],
+    "site_en": [
+      { "title": "Transparent anonymous active count", "text": "Counts anonymous active devices only—no mail, accounts, or device IDs—with a first-run notice and a Settings toggle." },
+      { "title": "Sent view and more agents", "text": "See all sent mail and replies in Sent, plus one-click MCP setup for Alma and OpenClaw." }
+    ]
+  },
+  {
     "version": "0.19.0",
     "date": "2026-12-26",
     "title": "邮件列表能收起，读信更舒服",

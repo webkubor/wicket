@@ -11,6 +11,7 @@
 mod notifications;
 mod mail_keys;
 mod pairing;
+mod telemetry;
 
 #[tauri::command]
 async fn mail_notification(notice: Option<(String, String, String)>) -> Result<bool, String> {
@@ -452,7 +453,7 @@ pub fn run() {
                 use tauri_plugin_opener::OpenerExt;
                 let handle = app.handle().clone();
                 let config = app.config().app.windows.first().cloned().ok_or("tauri.conf.json 里没有窗口配置")?;
-                tauri::WebviewWindowBuilder::from_config(app, &config)?
+                let win = tauri::WebviewWindowBuilder::from_config(app, &config)?
                     .on_new_window(move |url, _| {
                         if is_web_link(&url) {
                             let _ = handle.opener().open_url(url.as_str(), None::<&str>);
@@ -460,6 +461,12 @@ pub fn run() {
                         tauri::webview::NewWindowResponse::Deny
                     })
                     .build()?;
+                // 窗口切回前台时检查匿名活跃周期（未确认说明、关闭开关或已报过时无任何网络请求）。
+                win.on_window_event(|event| {
+                    if let tauri::WindowEvent::Focused(true) = event {
+                        telemetry::spawn_check_active();
+                    }
+                });
             }
             // 官网的「打开 Wicket」走 wicket:// 链接：只把窗口叫到前面。
             // 链接里的路径和参数一律不读，网页不能借它让邮箱做任何事。
@@ -481,7 +488,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .invoke_handler(tauri::generate_handler![pairing::pair_start, pairing::pair_status, pairing::pair_cancel, export_android, mail_notification, run_wicket, capture_qr, reduce_transparency, haptic, mail_keys::mail_focus, mail_keys::mail_page, feedback_capture, save_screenshot, diag_info])
+        .invoke_handler(tauri::generate_handler![pairing::pair_start, pairing::pair_status, pairing::pair_cancel, export_android, mail_notification, run_wicket, capture_qr, reduce_transparency, haptic, mail_keys::mail_focus, mail_keys::mail_page, feedback_capture, save_screenshot, diag_info, telemetry::telemetry_status, telemetry::telemetry_set_enabled, telemetry::telemetry_acknowledge_notice, telemetry::telemetry_ping])
         .run(tauri::generate_context!())
         .expect("启动 Wicket 失败");
 }

@@ -6,6 +6,7 @@ import { variantName, variantPoem } from "../paletteLabels";
 import { setTheme, theme, type Scheme } from "../theme";
 import { notifySettings } from "../newMail";
 import { play, soundSettings, toggleSound } from "../soundSettings";
+import { setTelemetryEnabled, telemetryState } from "../telemetry";
 import { isAgently, isLark, isTotpError, type Account, type Alias, type GateAgents, type MessageSummary, type TotpItem, type View } from "../types";
 import { aliasName, copyText, msgKey, parseSender, providerLabel } from "../util";
 import Icon, { type IconName } from "./Icon.vue";
@@ -125,6 +126,24 @@ const commands = computed<Cmd[]>(() => {
       const on = toggleSound();
       if (on) play("success");
       emit("toast", on ? L("已打开音效", "Sounds on") : L("已关闭音效", "Sounds off"));
+    },
+  });
+  out.push({
+    id: "telemetry", group: g0.action,
+    label: telemetryState.dnt
+      ? L("匿名统计使用人数（DO_NOT_TRACK 已关闭）", "Anonymous active device count (off via DO_NOT_TRACK)")
+      : telemetryState.enabled
+        ? L("关闭匿名统计使用人数", "Turn off anonymous active device count")
+        : L("开启匿名统计使用人数", "Turn on anonymous active device count"),
+    sub: L("只统计匿名活跃设备数，不含邮件、账号和设备编号", "Anonymous active devices only; no mail, accounts, or device IDs"),
+    keys: "telemetry analytics privacy settings stats tongji yinsi shezhi niming renshu", icon: "settings",
+    run: async () => {
+      if (telemetryState.dnt) {
+        emit("toast", L("已检测到 DO_NOT_TRACK=1，统计保持关闭", "DO_NOT_TRACK=1 is set; counting stays off"));
+        return;
+      }
+      const next = await setTelemetryEnabled(!telemetryState.enabled);
+      emit("toast", next.enabled ? L("已开启匿名统计使用人数", "Anonymous active device count on") : L("已关闭匿名统计使用人数", "Anonymous active device count off"));
     },
   });
   out.push({
