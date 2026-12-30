@@ -3,10 +3,14 @@ import importlib.util
 import json
 import os
 import tempfile
-import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
+
+try:
+    import tomllib
+except ImportError:  # 系统自带的 Python 3.9
+    tomllib = None
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "wicket-gate"
 
@@ -110,6 +114,7 @@ class AgentLinkTests(unittest.TestCase):
         self.assertEqual([o["id"] for o in others], ["my-bot"])
         self.assertEqual(others[0]["status"], "authorized")
 
+    @unittest.skipUnless(tomllib, "要用 tomllib 核对写出来的文件")
     def test_codex_toml(self):
         p = self.write(".codex/config.toml", 'model = "x"\n\n[mcp_servers.magpie]\nurl = "u"\n')
         G.connect_agent("codex")
@@ -119,6 +124,7 @@ class AgentLinkTests(unittest.TestCase):
         G.disconnect_agent("codex")
         self.assertEqual(tomllib.loads(p.read_text()), {"model": "x", "mcp_servers": {"magpie": {"url": "u"}}})
 
+    @unittest.skipUnless(tomllib, "要用 tomllib 核对写出来的文件")
     def test_dsh_toml(self):
         p = self.write(".deepseek/config.toml", 'default_text_model = "deepseek-v4-pro"\n')
         G.connect_agent("dsh")
@@ -127,6 +133,40 @@ class AgentLinkTests(unittest.TestCase):
         self.assertEqual(self.agent("dsh")["status"], "connected")
         G.disconnect_agent("dsh")
         self.assertEqual(tomllib.loads(p.read_text()), {"default_text_model": "deepseek-v4-pro"})
+
+    def test_toml_agents_detected_without_tomllib(self):
+        """App 自带的命令行跑在系统 Python 3.9 上，没有 tomllib 也要认得出 Codex 接没接。"""
+        with mock.patch.dict("sys.modules", {"tomllib": None}):
+            self.write(".codex/config.toml", 'model = "x"\n\n[mcp_servers.magpie]\nurl = "u"\n')
+            self.assertEqual(self.agent("codex")["status"], "not_connected")
+            G.connect_agent("codex")
+            a = self.agent("codex")
+            self.assertEqual((a["status"], a["agent_names"]), ("connected", ["codex"]))
+            G.disconnect_agent("codex")
+            self.assertEqual(self.agent("codex")["status"], "not_connected")
+
+    def test_simple_toml_reader_matches_tomllib(self):
+        text = """model = "x" # [mcp_servers.no]
+[mcp_servers.mail] # 邮箱
+command = "/a b/wicket"
+args = [
+  "mcp", # 注释 "x"
+  '--agent', "co#d\\"ex",
+]
+[mcp_servers.mail.env]
+command = "别认错"
+[[other]]
+args = ["no"]
+[mcp_servers."quoted name"]
+command = 'wicket'
+args = []
+"""
+        want = {"mail": {"command": "/a b/wicket", "args": ["mcp", "--agent", 'co#d"ex']},
+                "quoted name": {"command": "wicket", "args": []}}
+        self.assertEqual(G._toml_mcp_servers(text)["mcp_servers"], want)
+        if tomllib:
+            full = tomllib.loads(text)["mcp_servers"]
+            self.assertEqual({n: {k: s[k] for k in ("command", "args")} for n, s in full.items()}, want)
 
     def test_custom_agent_dropin(self):
         self.write(
@@ -211,6 +251,7 @@ class AgentLinkTests(unittest.TestCase):
         with self.assertRaises(G.GateError):
             G.connect_agent("cursor")
 
+    @unittest.skipUnless(tomllib, "指出重复行要靠 tomllib")
     def test_codex_duplicate_key_names_the_line(self):
         self.write(".codex/config.toml", '[projects."/a"]\ntrust_level = "trusted"\n\ntrust_level = "trusted"\n')
         a = self.agent("codex")
