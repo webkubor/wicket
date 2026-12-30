@@ -1,5 +1,39 @@
 [
   {
+    "version": "0.20.0",
+    "date": "2026-12-30",
+    "title": "能看到自己发出的信了",
+    "title_en": "See the mail you sent",
+    "items": [
+      "侧栏「我的回信」改为「已发送」：各账号最近发出的信都在这里，自己新写的信也有，点开看正文。",
+      "顶上可以切到「回信」，只看回复别人的信，照旧标出对方回没回。Agent 写的新邮件还在等你确认时，也会列在这里。"
+    ],
+    "items_en": [
+      "“My replies” in the sidebar is now “Sent”: recent mail you sent from every account, including new messages, ready to open.",
+      "Switch to Replies at the top to see only your replies and who wrote back. New emails written by agents that still need your approval are listed here too."
+    ],
+    "site": [
+      {
+        "title": "能看到自己发出的信",
+        "text": "侧栏新增「已发送」，各账号最近发出的信放在一起。"
+      },
+      {
+        "title": "一键只看回信",
+        "text": "切到「回信」，看对方有没有回你。"
+      }
+    ],
+    "site_en": [
+      {
+        "title": "See the mail you sent",
+        "text": "The new Sent view gathers recent outgoing mail from every account."
+      },
+      {
+        "title": "Just your replies",
+        "text": "Switch to Replies to see who has written back."
+      }
+    ]
+  },
+  {
     "version": "0.19.0",
     "date": "2026-12-26",
     "title": "邮件列表能收起，读信更舒服",
