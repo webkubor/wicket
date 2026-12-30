@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import type { Account, AccountError, MyReply } from "../types";
 import { parseSender, relativeTime, fullTime } from "../util";
-import { canOpenReply, counterReplySummary, recipientsText, replyKey, replyState, replyStateLabel } from "../replies";
+import { canOpenReply, counterReplySummary, recipientsText, replyKey, replyState, replyStateLabel, type SentFilter } from "../replies";
 import type { MessageSummary } from "../types";
 import Avatar from "./Avatar.vue";
 import AccountErrors from "./AccountErrors.vue";
+import GlassSegmented from "./GlassSegmented.vue";
 import { hasAddr } from "../redact";
 
 defineProps<{
   items: MyReply[];
+  filter: SentFilter;
   accountErrors: AccountError[];
   loading: boolean;
   error: string;
@@ -19,6 +21,7 @@ defineProps<{
 }>();
 const emit = defineEmits<{
   open: [MyReply]; openReply: [MessageSummary]; gate: []; refresh: []; fixPassword: [email: string];
+  "update:filter": [SentFilter];
 }>();
 
 function onClick(r: MyReply) {
@@ -33,7 +36,14 @@ const firstRecipient = (r: MyReply) => r.to.split(",")[0]?.trim() ?? "";
 </script>
 
 <template>
-  <section class="list-pane" :aria-label="L('我的回信', 'My replies')">
+  <section class="list-pane" :aria-label="L('已发送', 'Sent')">
+    <div class="filter">
+      <GlassSegmented
+        :model-value="filter" :aria-label="L('筛选已发送', 'Filter sent mail')"
+        :options="[{ value: 'all', label: L('全部', 'All') }, { value: 'replies', label: L('回信', 'Replies') }]"
+        @update:model-value="(v) => emit('update:filter', v as SentFilter)"
+      />
+    </div>
     <AccountErrors
       v-if="accountErrors.length && !error"
       :errors="accountErrors"
@@ -42,12 +52,12 @@ const firstRecipient = (r: MyReply) => r.to.split(",")[0]?.trim() ?? "";
       @retry="emit('refresh')"
     />
     <div class="items">
-      <div v-if="loading && !items.length" class="state"><div class="spinner" />{{ L("正在查找你发出的回信…", "Looking for replies you sent…") }}</div>
+      <div v-if="loading && !items.length" class="state"><div class="spinner" />{{ L("正在读取已发送…", "Loading sent mail…") }}</div>
       <div v-else-if="error" class="state">
         <div v-report class="err">{{ error }}</div>
         <button class="btn" @click="emit('refresh')">{{ L("重试", "Retry") }}</button>
       </div>
-      <div v-else-if="!items.length" class="state">{{ accountErrors.length ? L("有邮箱暂时读不到，处理后重试", "Some mailboxes can't be read right now. Fix them and try again.") : L("最近没有发出的回信", "No replies sent recently") }}</div>
+      <div v-else-if="!items.length" class="state">{{ accountErrors.length ? L("有邮箱暂时读不到，处理后重试", "Some mailboxes can't be read right now. Fix them and try again.") : filter === "replies" ? L("最近没有发出的回信", "No replies sent recently") : L("最近没有发出的信", "No mail sent recently") }}</div>
       <template v-else>
         <div
           v-for="r in items"
@@ -94,6 +104,7 @@ const firstRecipient = (r: MyReply) => r.to.split(",")[0]?.trim() ?? "";
   grid-row: 2; grid-column: 2; min-width: 0; min-height: 0; display: flex; flex-direction: column;
   background: var(--bg-list); border-right: 1px solid var(--hairline);
 }
+.filter { flex: none; padding: 10px 12px 4px; }
 .items { flex: 1; overflow-y: auto; min-height: 0; padding: 8px 12px 16px; display: flex; flex-direction: column; gap: 8px; }
 .card {
   padding: 12px; border-radius: var(--r-l); background: var(--bg-card); --dot-ring: var(--bg-card);

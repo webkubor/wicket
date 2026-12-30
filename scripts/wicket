@@ -3380,7 +3380,8 @@ def gate_drafts_dir() -> Path:
 def cmd_replies(args: argparse.Namespace) -> int:
     targets = [a for a in _targets(collect_accounts(), args.account) if a["channel"] in ("imap", "lark", "agently")]
     results = _per_account(targets, replies_material)
-    rows = wicket_replies.assemble(results, wicket_replies.load_gate_drafts(gate_drafts_dir()), max(1, min(args.limit, 200)))
+    rows = wicket_replies.assemble(results, wicket_replies.load_gate_drafts(gate_drafts_dir()),
+                                   max(1, min(args.limit, 500)), include_all=args.all)
     if args.json:
         print(json.dumps(rows, ensure_ascii=False, indent=2))
         return 0
@@ -3986,8 +3987,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_codes)
 
-    p = sub.add_parser("replies", help="我的回信：已发送里的回复类邮件，标出对方回没回、是不是 Agent 代发")
+    p = sub.add_parser("replies", help="我的回信：已发送里的回复类邮件，标出对方回没回、是不是 Agent 代发；--all 列出全部已发送")
     p.add_argument("--account", help="省略则所有账号")
+    p.add_argument("--all", action="store_true", help="列出全部已发送，不只回复类邮件")
     p.add_argument("--limit", type=int, default=50)
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_replies)

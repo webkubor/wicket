@@ -1,4 +1,4 @@
-"""「我的回信」：从各账号的已发送里挑出回复类邮件，标出对方回没回、是不是 Agent 代发。
+"""「已发送」：各账号发出去的信（默认只挑回复类邮件，include_all 时全部列出），标出对方回没回、是不是 Agent 代发。
 
 这里只放纯逻辑（不联网、不读真实配置以外的东西），取信在 wicket 的 cmd_replies 里做，方便单测。
 
@@ -8,6 +8,7 @@
   replied   True / False；草稿还没发出时是 None
   reply     对方最早的一封回信 {date, sender, subject, uid, folder}，没有就是 None
   agent     Agent 代发记录 {name, draft_id, status}，status 是 sent / pending / failed；不是代发就是 None
+  is_reply  是不是回复类邮件；新写的信是 False
   source    mailbox（来自邮箱已发送）/ gate（只在 Agent 授权层的草稿记录里）
 """
 from __future__ import annotations
@@ -164,8 +165,8 @@ def _agent(draft: dict, status: str) -> dict:
     return {"name": str(draft.get("agent") or ""), "draft_id": str(draft.get("id") or ""), "status": status}
 
 
-def assemble(results: list[dict], drafts: list[dict], limit: int = 50) -> list[dict]:
-    """把各账号取回来的信拼成「我的回信」列表，新的在前。
+def assemble(results: list[dict], drafts: list[dict], limit: int = 50, include_all: bool = False) -> list[dict]:
+    """把各账号取回来的信拼成已发送列表，新的在前。默认只留回复类邮件，include_all 时新写的信也留。
 
     results 每项是一个账号：
       {"account", "channel", "self": [自己的地址], "sent": [已发送的行], "inbox": [收件箱的行]}
@@ -182,7 +183,8 @@ def assemble(results: list[dict], drafts: list[dict], limit: int = 50) -> list[d
         inbox = res.get("inbox") or []
         inboxes[(res.get("account") or "").lower()] = (inbox, mine)
         for sent in res.get("sent") or []:
-            if not is_reply(sent.get("subject", ""), sent.get("in_reply_to", ""), sent.get("references", "")):
+            reply_mail = is_reply(sent.get("subject", ""), sent.get("in_reply_to", ""), sent.get("references", ""))
+            if not (include_all or reply_mail):
                 continue
             hit = find_reply(sent, inbox, mine)
             rows.append({
@@ -192,7 +194,7 @@ def assemble(results: list[dict], drafts: list[dict], limit: int = 50) -> list[d
                 "sender": sent.get("sender", ""), "read": True,
                 "replied": hit is not None,
                 "reply": None if hit is None else {k: hit.get(k) for k in ("date", "sender", "subject", "uid", "folder")},
-                "agent": None, "source": "mailbox",
+                "agent": None, "is_reply": reply_mail, "source": "mailbox",
             })
     used = set()
     for row in rows:
@@ -205,7 +207,8 @@ def assemble(results: list[dict], drafts: list[dict], limit: int = 50) -> list[d
                 break
     for d in drafts:
         status = d.get("status")
-        if d.get("id") in used or not is_reply(d.get("subject", "")):
+        reply_mail = is_reply(d.get("subject", ""))
+        if d.get("id") in used or not (include_all or reply_mail):
             continue
         if status not in ("sent", *PENDING_STATUSES):
             continue
@@ -223,7 +226,7 @@ def assemble(results: list[dict], drafts: list[dict], limit: int = 50) -> list[d
             "replied": None if pending else hit is not None,
             "reply": None if hit is None else {k: hit.get(k) for k in ("date", "sender", "subject", "uid", "folder")},
             "agent": _agent(d, "failed" if status == "failed" else ("pending" if pending else "sent")),
-            "source": "gate",
+            "is_reply": reply_mail, "source": "gate",
         })
     epoch = datetime.min.replace(tzinfo=timezone.utc)
     rows.sort(key=lambda r: parse_date(r.get("date")) or epoch, reverse=True)

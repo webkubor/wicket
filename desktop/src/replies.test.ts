@@ -1,16 +1,24 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import { lang } from "./i18n";
-import { canOpenReply, counterReplySummary, recipientsText, replyKey, replyState, replyToSummary } from "./replies";
+import { canOpenReply, counterReplySummary, filterSent, recipientsText, replyKey, replyState, replyToSummary } from "./replies";
 import type { MyReply } from "./types";
 
 const base: MyReply = {
   account: "me@corp.example", channel: "lark", uid: "s1", folder: "sent", index: 0, date: "2026-12-21T10:00:00+08:00",
   subject: "Re: 合作方案", to: "Alice <alice@partner.example>", sender: "me@corp.example", read: true,
-  replied: false, reply: null, agent: null, source: "mailbox",
+  replied: false, reply: null, agent: null, is_reply: true, source: "mailbox",
 };
 
-describe("my replies", () => {
+describe("sent mail", () => {
+  it("lists new mail under All only, and doesn't nag about replies to it", () => {
+    const fresh = { ...base, uid: "s2", subject: "周报", is_reply: false };
+    expect(filterSent([base, fresh], "all")).toHaveLength(2);
+    expect(filterSent([base, fresh], "replies")).toEqual([base]);
+    expect(replyState(fresh)).toBe("sent");
+    expect(replyState({ ...fresh, replied: true })).toBe("replied");
+  });
+
   it("states: pending / failed drafts first, then replied or waiting", () => {
     expect(replyState(base)).toBe("waiting");
     expect(replyState({ ...base, replied: true })).toBe("replied");

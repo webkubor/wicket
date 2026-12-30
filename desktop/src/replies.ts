@@ -1,10 +1,15 @@
-// 「我的回信」列表的小工具：行的唯一键、转成读信用的 MessageSummary、状态文案。
+// 「已发送」列表的小工具：行的唯一键、转成读信用的 MessageSummary、状态文案。
 // 「是不是回复」「对方回没回」在命令行里判断（scripts/wicket_replies.py），这里只管展示。
 import { L } from "./i18n";
 import type { MessageSummary, MyReply } from "./types";
 import { msgKey } from "./util";
 
-export type ReplyState = "pending" | "failed" | "replied" | "waiting";
+/** 「已发送」顶上的分段：全部，或只看回信 */
+export type SentFilter = "all" | "replies";
+export const filterSent = (rows: MyReply[], filter: SentFilter) =>
+  (filter === "replies" ? rows.filter((r) => r.is_reply) : rows);
+
+export type ReplyState = "pending" | "failed" | "replied" | "waiting" | "sent";
 
 /** 能打开正文的行用邮件的键（和阅读区、键盘光标一致）；只在草稿记录里的行用草稿号。 */
 export const replyKey = (r: MyReply) => (r.uid ? msgKey(r) : `gate:${r.agent?.draft_id ?? r.subject}`);
@@ -28,7 +33,8 @@ export function counterReplySummary(r: MyReply): MessageSummary | null {
 export function replyState(r: MyReply): ReplyState {
   if (r.agent?.status === "pending") return "pending";
   if (r.agent?.status === "failed") return "failed";
-  return r.replied ? "replied" : "waiting";
+  if (r.replied) return "replied";
+  return r.is_reply ? "waiting" : "sent"; // 新写的信（通知、周报）不催「对方未回」
 }
 
 export function replyStateLabel(s: ReplyState): string {
@@ -37,6 +43,7 @@ export function replyStateLabel(s: ReplyState): string {
     failed: L("发送失败", "Failed to send"),
     replied: L("对方已回", "They replied"),
     waiting: L("对方未回", "No reply yet"),
+    sent: L("已发出", "Sent"),
   }[s];
 }
 

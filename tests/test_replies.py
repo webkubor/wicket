@@ -98,6 +98,15 @@ class AssembleTests(unittest.TestCase):
         self.assertFalse(rows[1]["replied"])
         self.assertIsNone(rows[1]["agent"])
 
+    def test_include_all_keeps_new_mail_and_new_drafts(self):
+        res = self.result([_sent("1", "Re: 合作方案", "2026-12-21T10:00:00+08:00"),
+                           _sent("2", "周报", "2026-12-21T11:00:00+08:00")])
+        draft = {"id": "d_n1", "agent": "codex", "from": ME, "to": "x@y.example", "subject": "新邮件",
+                 "status": "pending", "created": "2026-12-21T12:00:00+08:00"}
+        rows = wr.assemble([res], [draft], include_all=True)
+        self.assertEqual([(r["uid"], r["is_reply"]) for r in rows], [(None, False), ("2", False), ("1", True)])
+        self.assertEqual(rows[0]["agent"]["status"], "pending")
+
     def test_agent_sent_draft_is_marked_on_mailbox_row(self):
         res = self.result([_sent("1", "Re: 合作方案", "2026-12-21T10:00:05+08:00")])
         draft = {"id": "d_abc123", "agent": "codex", "from": ME, "to": "alice@partner.example", "subject": "Re: 合作方案",
@@ -228,6 +237,12 @@ class LarkRepliesEndToEnd(unittest.TestCase):
         self.assertTrue(s1["replied"])
         self.assertEqual(s1["reply"]["uid"], "i1")
         self.assertFalse(s3["replied"])  # 主题不带 Re:，靠 In-Reply-To 认出是回复
+
+    def test_all_flag_lists_every_sent_mail(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertEqual(self.mc.main(["replies", "--all", "--json"]), 0)
+        self.assertEqual([r["uid"] for r in json.loads(buf.getvalue())], [None, "s1", "s2", "s3"])
 
 
 if __name__ == "__main__":

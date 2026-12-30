@@ -118,7 +118,7 @@ describe("Sidebar grouping", () => {
     const { host } = await mountSidebar([]);
     const names = [...host.querySelectorAll(".scroll .group")].slice(0, 2).map((g) => [...g.querySelectorAll(".name")].map((n) => n.textContent));
     expect(names).toEqual([
-      ["全部收件箱", "我的回信", "收藏", "附件", "通讯录"],
+      ["全部收件箱", "已发送", "收藏", "附件", "通讯录"],
       ["验证码", "身份验证器", "Agent 授权", "邮件日报"],
     ]);
   });

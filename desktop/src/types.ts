@@ -230,7 +230,7 @@ export interface CodeMail {
   codes: string[];
 }
 
-/** `wicket replies --json` 的一行：我发出去的回信，见 scripts/wicket_replies.py。 */
+/** `wicket replies --all --json` 的一行：我发出去的信，见 scripts/wicket_replies.py。 */
 export interface MyReply {
   account: string;
   /** imap / lark / agently；只在 Agent 授权层草稿里的是 gate */
@@ -250,6 +250,8 @@ export interface MyReply {
   reply: { date: string; sender: string; subject: string; uid?: string | null; folder?: string | null } | null;
   /** Agent 经授权层代发的记录 */
   agent: { name: string; draft_id: string; status: "sent" | "pending" | "failed" } | null;
+  /** 是回信还是新写的信 */
+  is_reply: boolean;
   source: "mailbox" | "gate";
 }
 

@@ -147,11 +147,11 @@ const isActive = (v: View) =>
           class="item"
           :class="{ active: isActive({ kind: 'replies' }) }"
           :aria-current="isActive({ kind: 'replies' }) ? 'page' : undefined"
-          :title="L('你发出去的回信：对方回没回、哪些是 Agent 代发', 'Replies you sent: who wrote back, which ones an agent sent')"
+          :title="L('你发出去的信：对方回没回、哪些是 Agent 代发', 'Mail you sent: who wrote back, which ones an agent sent')"
           @click="emit('select', { kind: 'replies' })"
         >
-          <span class="ico"><Icon name="reply" /></span>
-          <span class="name">{{ L("我的回信", "My replies") }}</span>
+          <span class="ico"><Icon name="send" /></span>
+          <span class="name">{{ L("已发送", "Sent") }}</span>
         </button>
         <button v-for="tab in (['favorites', 'files'] as const)" :key="tab" class="item"
           :class="{ active: isActive({ kind: 'library', tab }) }" :aria-current="isActive({ kind: 'library', tab }) ? 'page' : undefined"

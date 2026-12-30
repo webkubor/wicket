@@ -81,8 +81,8 @@ export const wicket = {
   mark: (m: MessageSummary, read: boolean) =>
     run<{ ok: boolean; read: boolean }>(["mark", "--json", ...target(m), "--folder", m.folder, read ? "--read" : "--unread"]),
   codes: (limit = 5) => run<(CodeMail | AccountError)[]>(["codes", "--json", "--limit", String(limit)]),
-  /** 我的回信：各账号已发送里的回复类邮件 + Agent 代发 / 待确认的回信草稿。 */
-  replies: (limit = 50) => run<(MyReply | AccountError)[]>(["replies", "--json", "--limit", String(limit)]),
+  /** 已发送：各账号发出去的信 + Agent 代发 / 待确认的草稿，is_reply 标出哪些是回信。 */
+  sent: (limit = 400) => run<(MyReply | AccountError)[]>(["replies", "--json", "--all", "--limit", String(limit)]),
   /** extras：回的是哪封信、附件内容。只在真正发送时走标准输入，不进命令参数。 */
   send: (d: { from: string; to: string; cc: string; subject: string; body: string }, confirm: boolean, extras?: SendExtras) => {
     const args = ["send", "--json", "--from", d.from, "--to", d.to, "--subject", d.subject, "--body", d.body];
