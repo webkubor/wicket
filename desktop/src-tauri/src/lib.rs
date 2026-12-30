@@ -58,19 +58,18 @@ struct Launch {
     prefix: Vec<OsString>,
 }
 
-/// 找 wicket：`WICKET_BIN` → 本机装的 `~/.local/bin/wicket` → App 里打包的那份（用 /usr/bin/python3 跑）。
+/// 找 wicket：`WICKET_BIN` → App 里打包的那份（用 /usr/bin/python3 跑）→ 本机装的 `~/.local/bin/wicket`。
+/// 自带的和界面同一版、随 App 一起更新；单独装的那份不会跟着更新，优先用它会出现「界面新、命令行旧」。
 /// 参数都从外面传进来，方便单测。
 fn resolve_cli(env_bin: Option<OsString>, home: &Path, bundled: Option<&Path>, python: &Path) -> Result<Launch, String> {
     if let Some(p) = env_bin.filter(|p| !p.is_empty()) {
         return Ok(Launch { program: PathBuf::from(p), prefix: vec![] });
     }
-    let local = home.join(".local/bin/wicket");
-    if local.exists() {
-        return Ok(Launch { program: local, prefix: vec![] });
-    }
     let script = bundled.map(|d| d.join("wicket")).filter(|s| s.is_file());
+    let local = home.join(".local/bin/wicket");
     match script {
         Some(script) if python.exists() => Ok(Launch { program: python.to_path_buf(), prefix: vec![script.into_os_string()] }),
+        _ if local.exists() => Ok(Launch { program: local, prefix: vec![] }),
         Some(_) => Err(format!(
             "错误: 本机没有安装 wicket，App 自带的那份要用 {} 运行，但它不存在。请先安装 Xcode 命令行工具（xcode-select --install），或安装 wicket 命令行",
             python.display()
@@ -530,7 +529,7 @@ mod tests {
         ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// 找 CLI 的顺序：WICKET_BIN → ~/.local/bin/wicket → App 自带（python3 跑）；都没有时报错。
+    /// 找 CLI 的顺序：WICKET_BIN → App 自带（python3 跑）→ ~/.local/bin/wicket；都没有时报错。
     #[test]
     fn resolves_cli_in_order() {
         let tmp = std::env::temp_dir().join(format!("wicket-resolve-{}", std::process::id()));
@@ -553,16 +552,22 @@ mod tests {
         // python3 不在：明确报错
         let err = resolve_cli(None, &home, Some(&bundled), &tmp.join("nope")).unwrap_err();
         assert!(err.contains("xcode-select"), "{err}");
-        // 本机装了：优先用本机的
+        // 本机另装了一份（可能是旧版）：仍用和界面同版的自带那份
         std::fs::write(home.join(".local/bin/wicket"), "").unwrap();
         let l = resolve_cli(None, &home, Some(&bundled), &python).unwrap();
-        assert_eq!(l.program, home.join(".local/bin/wicket"));
-        assert!(l.prefix.is_empty());
+        assert_eq!(l.program, python);
+        assert_eq!(l.prefix, vec![bundled.join("wicket").into_os_string()]);
+        // 自带的跑不了（没有 python3，或没打包进来）：退回本机装的
+        for l in [resolve_cli(None, &home, Some(&bundled), &tmp.join("nope")), resolve_cli(None, &home, None, &python)] {
+            let l = l.unwrap();
+            assert_eq!(l.program, home.join(".local/bin/wicket"));
+            assert!(l.prefix.is_empty());
+        }
         // WICKET_BIN 最优先；空字符串当没设
         let l = resolve_cli(Some("/x/wicket".into()), &home, Some(&bundled), &python).unwrap();
         assert_eq!(l.program, PathBuf::from("/x/wicket"));
         let l = resolve_cli(Some("".into()), &home, Some(&bundled), &python).unwrap();
-        assert_eq!(l.program, home.join(".local/bin/wicket"));
+        assert_eq!(l.program, python);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

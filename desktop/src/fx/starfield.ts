@@ -1,6 +1,6 @@
-// 星辉：几十颗很小的星点在背后慢慢明灭。一块 canvas，30fps 封顶，只重画每颗星所在的小方块（不整屏清），
+// 星辉：二十来颗针尖大的星点在窗口上方慢慢明灭，越往下越淡，不落到卡片和文字后面。一块 canvas，30fps 封顶，只重画每颗星所在的小方块（不整屏清），
 // 窗口藏起来、弹窗打开、切到「安静」模式（读信时）都停；「减少动态效果」时只画一帧静止的星。
-// 深色下是白里带一点强调色的光点，浅色下换成强调色、很淡。
+// 只在深色下画；浅色底上的小点看着像灰尘，不画。
 // 深色的 hero 模式下，隔 15～30 秒偶尔划过一颗流星（不到 1 秒）；流星在的那几帧整块重画，平时仍只重画星点。
 export interface Starfield {
   setActive(on: boolean): void;
@@ -13,7 +13,7 @@ const METEOR_MS = 900;
 
 interface Meteor { x: number; y: number; dx: number; dy: number; len: number; born: number }
 
-interface Star { fx: number; fy: number; r: number; base: number; speed: number; phase: number; glint: boolean }
+interface Star { fx: number; fy: number; r: number; base: number; speed: number; phase: number }
 
 /** 固定种子的伪随机：窗口大小变了星星的相对位置不变 */
 function rng(seed: number) {
@@ -26,22 +26,22 @@ function rng(seed: number) {
 function makeStars(n: number): Star[] {
   const rand = rng(20261207);
   return Array.from({ length: n }, () => {
-    const big = rand() < 0.12;
+    const big = rand() < 0.15;
+    const fy = rand() ** 1.35; // 上半部分多一些，像天空
     return {
       fx: rand(),
-      fy: rand() ** 1.35, // 上半部分多一些，像天空
-      r: big ? 1.5 + rand() * 0.8 : 0.6 + rand() * 0.8,
-      base: big ? 0.75 : 0.35 + rand() * 0.4,
+      fy,
+      r: big ? 0.8 + rand() * 0.3 : 0.45 + rand() * 0.35,
+      base: (big ? 0.85 : 0.35 + rand() * 0.35) * (1 - fy) ** 0.8, // 往下渐隐
       speed: 0.4 + rand() * 1.1,
       phase: rand() * Math.PI * 2,
-      glint: big,
     };
   });
 }
 
 export function createStarfield(canvas: HTMLCanvasElement): Starfield {
   const ctx = canvas.getContext("2d")!;
-  const stars = makeStars(46);
+  const stars = makeStars(26);
   let w = 0, h = 0, dpr = 1;
   let active = false;
   let raf = 0;
@@ -100,7 +100,6 @@ export function createStarfield(canvas: HTMLCanvasElement): Starfield {
   function buildSprite() {
     const root = document.documentElement;
     dark = root.dataset.scheme === "dark" || (root.dataset.scheme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-    const accent = getComputedStyle(root).getPropertyValue("--accent").trim() || "#fff";
     const size = Math.ceil(12 * dpr);
     const s = document.createElement("canvas");
     s.width = s.height = size;
@@ -108,12 +107,8 @@ export function createStarfield(canvas: HTMLCanvasElement): Starfield {
     const g = c.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
     if (dark) {
       g.addColorStop(0, "rgba(255,255,255,1)");
-      g.addColorStop(0.18, "rgba(255,255,255,0.9)");
-      g.addColorStop(0.4, accent);
-      g.addColorStop(1, "rgba(255,255,255,0)");
-    } else {
-      g.addColorStop(0, accent);
-      g.addColorStop(0.35, accent);
+      g.addColorStop(0.3, "rgba(255,255,255,0.85)");
+      g.addColorStop(0.5, "rgba(255,255,255,0.12)"); // 只留一圈很薄的柔光，大了像灰尘
       g.addColorStop(1, "rgba(255,255,255,0)");
     }
     c.fillStyle = g;
@@ -133,14 +128,14 @@ export function createStarfield(canvas: HTMLCanvasElement): Starfield {
   }
 
   const box = (s: Star) => {
-    const d = (s.glint ? 9 : 5) * s.r * dpr;
+    const d = 5 * s.r * dpr;
     return { x: s.fx * w * dpr - d / 2, y: s.fy * h * dpr - d / 2, d };
   };
 
   function alphaOf(s: Star, t: number) {
     if (reduced.matches) return s.base * 0.8;
     const tw = 0.5 + 0.5 * Math.sin((t / 1000) * s.speed + s.phase);
-    return s.base * (0.25 + 0.75 * tw * tw) * (dark ? 1 : 0.4);
+    return s.base * (0.25 + 0.75 * tw * tw);
   }
 
   function drawStar(s: Star, t: number) {
@@ -151,19 +146,12 @@ export function createStarfield(canvas: HTMLCanvasElement): Starfield {
     if (a < 0.01) return;
     ctx.globalAlpha = a;
     ctx.drawImage(sprite, x, y, d, d);
-    if (s.glint && dark) {
-      // 亮星加一道很细的十字光
-      ctx.globalAlpha = a * 0.35;
-      ctx.fillStyle = "#fff";
-      const cx = x + d / 2, cy = y + d / 2, len = d / 2, th = Math.max(0.5, 0.35 * dpr);
-      ctx.fillRect(cx - len, cy - th / 2, len * 2, th);
-      ctx.fillRect(cx - th / 2, cy - len, th, len * 2);
-    }
     ctx.globalAlpha = 1;
   }
 
   function drawAll(t: number) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (!dark) return;
     for (const s of stars) drawStar(s, t);
   }
 
@@ -173,6 +161,7 @@ export function createStarfield(canvas: HTMLCanvasElement): Starfield {
     raf = requestAnimationFrame(loop);
     if (t - lastDraw < FRAME_MS) return;
     lastDraw = t;
+    if (!dark) return;
     // 弹窗开着时背后的星星不用动（也省下弹窗毛玻璃的重算）
     if (document.querySelector("dialog[open]")) return;
     if (!meteor && dark && t >= nextMeteor) spawnMeteor(t);

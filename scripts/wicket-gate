@@ -964,6 +964,46 @@ def _yaml_top(fmt: str) -> str:
     return "mcp_servers" if fmt == "yaml-hermes" else "extensions"
 
 
+def _load_toml(text: str) -> dict:
+    try:
+        import tomllib
+    except ImportError:  # 系统自带的 Python 3.9 没有 tomllib，App 自带的命令行就跑在它上面
+        return _toml_mcp_servers(text)
+    return tomllib.loads(text)
+
+
+def _toml_mcp_servers(text: str) -> dict:
+    """没有 tomllib 时的简版：只认 [mcp_servers.<名字>] 下的 command 和 args，够判断接没接 Wicket。"""
+    import re
+    string = r'"(?:[^"\\\n]|\\.)*"|\'[^\'\n]*\''
+    header = re.compile(rf'^\s*\[\s*mcp_servers\s*\.\s*({string}|[A-Za-z0-9_-]+)\s*\]\s*(?:#.*)?$')
+    value = re.compile(rf'^\s*(command|args)\s*=\s*(\[(?:{string}|#[^\n]*|[\s,])*\]|{string})', re.M)
+
+    def plain(token: str) -> str:
+        return json.loads(token) if token[0] == '"' else token.strip("'")
+
+    servers: dict[str, dict] = {}
+    bodies: dict[str, list[str]] = {}
+    name = None
+    for line in text.splitlines():
+        if re.match(r"^\s*\[\[?\s*[A-Za-z0-9_\"'][^\]=,]*\]\]?\s*(?:#.*)?$", line):
+            m = header.match(line)
+            name = (plain(m.group(1)) if m.group(1)[0] in "\"'" else m.group(1)) if m else None
+            if name is not None:
+                bodies.setdefault(name, [])
+        elif name is not None:
+            bodies[name].append(line)
+    for name, lines in bodies.items():
+        servers[name] = {}
+        for key, raw in value.findall("\n".join(lines)):
+            if raw[0] == "[":
+                # 先整段匹配字符串再跳注释，字符串里的 # 不会被当成注释
+                servers[name][key] = [plain(t) for t in re.findall(rf"{string}|#[^\n]*", raw) if t[0] != "#"]
+            else:
+                servers[name][key] = plain(raw)
+    return {"mcp_servers": servers}
+
+
 def _detect_entries(d: dict) -> list[tuple[str, str]]:
     """配置里所有指向 wicket mcp 的条目：[(条目名, Agent 名字)]。"""
     path = _home_path(d["config"])
@@ -994,9 +1034,8 @@ def _detect_entries(d: dict) -> list[tuple[str, str]]:
                 if agent is not None:
                     found.append((name, agent))
     elif fmt == "toml-codex":
-        import tomllib
         try:
-            data = tomllib.loads(path.read_text(encoding="utf-8"))
+            data = _load_toml(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise GateError(_parse_error(path, exc)) from None
         for name, srv in (data.get("mcp_servers") or {}).items():

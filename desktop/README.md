@@ -11,8 +11,10 @@ Wicket 免费开源，采用 [MIT 许可](../LICENSE)。在侧栏底部点 Star�
 ## 它从哪里找 wicket
 
 1. 环境变量 `WICKET_BIN`，有就用它（空字符串视为没设）；
-2. 否则用 `~/.local/bin/wicket`（`install.sh` 的安装位置）；
-3. 都没有时用 App 自带的一份：`Wicket.app/Contents/Resources/cli/wicket`（打包时从 `../scripts/` 拷入 `wicket`、`wicket-gate`、`wicket-totp`、`wicket-migrate`），用 `/usr/bin/python3` 执行。系统没有 `/usr/bin/python3` 时报错，提示先装 Xcode 命令行工具（`xcode-select --install`）。
+2. 否则用 App 自带的一份：`Wicket.app/Contents/Resources/cli/wicket`（打包时从 `../scripts/` 拷入），用 `/usr/bin/python3` 执行。它和界面同一版，随 App 一起更新；
+3. 自带的跑不了时，用 `~/.local/bin/wicket`（`install.sh` 的安装位置）。都不行就报错；缺 `/usr/bin/python3` 时提示先装 Xcode 命令行工具（`xcode-select --install`）。
+
+开发时想让 App 跑仓库里的脚本，把 `WICKET_BIN` 指过去。
 
 从 Dock 或 Finder 打开的 App 拿不到终端里的 PATH。为了让 wicket 能找到 `kyvault` 和 `python3`，子进程的 PATH 固定为：
 
