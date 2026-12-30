@@ -7,12 +7,14 @@
     "items": [
       "侧栏「我的回信」改为「已发送」：各账号最近发出的信都在这里，自己新写的信也有，点开看正文。",
       "顶上可以切到「回信」，只看回复别人的信，照旧标出对方回没回。Agent 写的新邮件还在等你确认时，也会列在这里。",
-      "App 改用自带的命令行，和界面一起更新。电脑上另外装过旧版命令行的，升级后不会再报错。"
+      "App 改用自带的命令行，和界面一起更新。电脑上另外装过旧版命令行的，升级后不会再报错。",
+      "没打开邮件时的背景重做了：光从窗口顶上柔和地照下来，不再有一块块暗斑，星点也不会落到卡片和文字后面。"
     ],
     "items_en": [
       "“My replies” in the sidebar is now “Sent”: recent mail you sent from every account, including new messages, ready to open.",
       "Switch to Replies at the top to see only your replies and who wrote back. New emails written by agents that still need your approval are listed here too.",
-      "The app now uses its built-in command line, so both update together. An older separately installed copy no longer causes errors after an upgrade."
+      "The app now uses its built-in command line, so both update together. An older separately installed copy no longer causes errors after an upgrade.",
+      "The empty-state background is redrawn: soft light from the top instead of dark blotches, and no more stars behind cards and text."
     ],
     "site": [
       {
