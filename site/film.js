@@ -72,7 +72,7 @@
   // ---------- 文案（App 界面本身只有中文，所以窗口里的字两种语言都用中文；窗口外的画面跟页面语言） ----------
   const T = en
     ? {
-        hint: "Scroll to play — or press ▶", play: "Play", pause: "Pause", progress: "Film progress",
+        hint: "Scroll to explore", play: "Auto-scroll", pause: "Pause", progress: "Chapters",
         knock: "knock knock", wait: "waiting for you", stamp: "Waiting for you to send", draft: "DRAFT",
         sign: "wicket · MCP", vault: "Keychain", vaultSub: "macOS login keychain",
         vaultFoot: "The config file only keeps references · mode 600", audit: "Audit log", auditSub: "audit.jsonl · append-only",
@@ -80,7 +80,7 @@
         inkName: "Black & white", inkPoem: "Back to the site's own colors",
       }
     : {
-        hint: "往下滚，就是往后播 · 也可以点 ▶", play: "播放", pause: "暂停", progress: "影片进度",
+        hint: "向下滚动浏览", play: "自动播放", pause: "暂停", progress: "章节导航",
         knock: "咚咚", wait: "等你批", stamp: "等你发送", draft: "草稿",
         sign: "小门 · MCP", vault: "钥匙串", vaultSub: "macOS 登录钥匙串",
         vaultFoot: "配置文件只存引用，权限 600", audit: "审计日志", auditSub: "audit.jsonl · 只追加",
@@ -570,13 +570,12 @@
   }
 
   // ---------- 章节、字幕 ----------
-  const CH = [...film.querySelectorAll(".ch")].map((el, i) => ({
-    el, i, start: +el.dataset.start, key: +el.dataset.key, name: el.dataset.short,
+  const CH = [...film.querySelectorAll(".ch")].map((el, i, arr) => ({
+    el, i, start: +el.dataset.start, end: i + 1 < arr.length ? +arr[i + 1].dataset.start : 1, key: +el.dataset.key, name: el.dataset.short,
     jump: i === 0 ? 0 : +el.dataset.start + 0.012,
   }));
   const SUBS = [...film.querySelectorAll(".sub")].map((el) => ({ el, a: +el.dataset.in, b: +el.dataset.out }));
   const chAt = (t) => { let i = 0; CH.forEach((c, k) => { if (t + 1e-4 >= c.start) i = k; }); return i; };
-  const fmt = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
   // ---------- 减少动态效果：分镜卡片 ----------
   if (reduce) {
@@ -615,23 +614,25 @@
   const endCard = film.querySelector(".end");
   const endLogo = endCard?.querySelector(".end-logo");
 
-  // 进度条
-  const sc = document.createElement("div");
+  // 底部章节胶囊导航
+  const sc = document.createElement("nav");
   sc.className = "scrub";
+  sc.setAttribute("aria-label", T.progress);
   sc.innerHTML = `
-<button class="play" type="button" aria-label="${T.play}"><svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.8v12.4L18.5 12z"/></svg><svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5.5h3.6v13H7zM13.4 5.5H17v13h-3.6z"/></svg></button>
-<span class="tc"><b class="tc-now">00:00</b><span class="tc-dur"> / ${fmt(60)}</span><span class="tc-ch"></span></span>
-<div class="track" role="slider" tabindex="0" aria-label="${T.progress}" aria-valuemin="0" aria-valuemax="60" aria-valuenow="0">
-  <div class="rail"><i class="fill"></i></div>
-  ${CH.map((c) => `<span class="tick" data-i="${c.i}" style="--at:${c.start}"><span>${c.name}</span></span>`).join("")}
-  <i class="knob"></i>
-</div>`;
+<div class="ch-nav">
+  ${CH.map((c) => `<button class="ch-btn" type="button" data-i="${c.i}"><i class="ch-fill" aria-hidden="true"></i><span>${c.name}</span></button>`).join("")}
+</div>
+<span class="scrub-label" aria-hidden="true"></span>
+<i class="scrub-sep" aria-hidden="true"></i>
+<button class="play" type="button" aria-label="${T.play}"><svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6.2v11.6L18 12z"/></svg><svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 6h3.2v12H7.5zM13.3 6h3.2v12h-3.2z"/></svg></button>`;
   if (!RECORD) stage.append(sc);
-  const playBtn = sc.querySelector(".play"), track = sc.querySelector(".track"), fill = sc.querySelector(".fill"), knob = sc.querySelector(".knob");
-  const tcNow = sc.querySelector(".tc-now"), tcCh = sc.querySelector(".tc-ch"), ticks = [...sc.querySelectorAll(".tick")];
+  const playBtn = sc.querySelector(".play");
+  const scrubLabel = sc.querySelector(".scrub-label");
+  const chBtns = [...sc.querySelectorAll(".ch-btn")];
+  const chFills = chBtns.map((b) => b.querySelector(".ch-fill"));
 
-  let filmTop = 0, range = 1, trackW = 0, lastSec = -1, lastCh = -1;
-  let target = 0, shown = 0, last = -1, raf = 0, playing = false, dragging = false, tween = null, prevNow = 0;
+  let filmTop = 0, range = 1, lastCh = -1;
+  let target = 0, shown = 0, last = -1, raf = 0, playing = false, tween = null, prevNow = 0;
   function overlay(t) {
     for (const s of SUBS) {
       const o = fade(t, s.a, s.a + 0.006, s.b - 0.006, s.b);
@@ -654,19 +655,19 @@
       if (endLogo) st(endLogo, "transform", `scale(${r3(1.35 - 0.35 * ease.out(e))})`);
     }
     if (RECORD) return;
-    st(fill, "transform", `scaleX(${Math.round(t * 1e4) / 1e4})`);
-    st(knob, "transform", `translateX(${r1(t * trackW)}px)`);
-    const sec = Math.min(60, Math.floor(t * 60 + 1e-6));
     const ci = chAt(t);
-    if (sec !== lastSec || ci !== lastCh) {
-      tcNow.textContent = fmt(sec);
-      track.setAttribute("aria-valuenow", sec);
-      track.setAttribute("aria-valuetext", `${fmt(sec)} · ${CH[ci].name}`);
-      lastSec = sec;
-    }
+    const cur = CH[ci];
+    const cp = clamp((t - cur.start) / (cur.end - cur.start));
+    st(chFills[ci], "transform", `scaleX(${Math.round(cp * 1e3) / 1e3})`);
     if (ci !== lastCh) {
-      ticks.forEach((k, i) => k.classList.toggle("on", i === ci));
-      tcCh.textContent = " · " + CH[ci].name;
+      chBtns.forEach((b, i) => {
+        const active = i === ci;
+        b.classList.toggle("on", active);
+        b.classList.toggle("done", i < ci);
+        b.setAttribute("aria-current", active ? "step" : "false");
+        if (!active) st(chFills[i], "transform", i < ci ? "scaleX(1)" : "scaleX(0)");
+      });
+      scrubLabel.textContent = cur.name;
       lastCh = ci;
     }
   }
@@ -687,9 +688,8 @@
     main.box.style.transform = `translate(${r1((vw - L.BW * s) / 2)}px,${r1(top + (avail - L.BH * s) / 2)}px) scale(${r3(s)})`;
     filmTop = film.offsetTop;
     range = Math.max(1, film.offsetHeight - vh);
-    trackW = track.offsetWidth;
     for (const s2 of SUBS) memo.delete(s2.el);
-    memo.delete(fill); memo.delete(knob);
+    for (const f of chFills) memo.delete(f);
     last = -1;
     if (!RECORD) kick();
   }
@@ -716,8 +716,8 @@
     } else if (playing) {
       scrollToT(target + dt / 60000);
       if (target >= 1) setPlaying(false);
-    } else if (!dragging) target = readT();
-    const direct = tween || playing || dragging;
+    } else target = readT();
+    const direct = tween || playing;
     shown = direct ? target : shown + (target - shown) * (1 - Math.exp(-dt / 70));
     if (Math.abs(target - shown) < 0.00015) shown = target;
     if (shown !== last) { render(main, shown); overlay(shown); last = shown; }
@@ -741,25 +741,7 @@
   const inFilm = () => scrollY >= filmTop - 4 && scrollY <= filmTop + range + 4;
 
   playBtn.addEventListener("click", () => setPlaying(!playing));
-  // 拖动、点击进度条；点章节名跳到那一章
-  let rect = null;
-  track.addEventListener("pointerdown", (e) => {
-    if (e.button) return;
-    setPlaying(false);
-    tween = null;
-    const tick = e.target.closest(".tick");
-    if (tick) { e.preventDefault(); tweenTo(CH[+tick.dataset.i].jump); return; }
-    rect = track.getBoundingClientRect();
-    dragging = true;
-    film.classList.add("dragging");
-    track.setPointerCapture(e.pointerId);
-    scrollToT((e.clientX - rect.left) / rect.width);
-    kick();
-  });
-  track.addEventListener("pointermove", (e) => { if (dragging) { scrollToT((e.clientX - rect.left) / rect.width); kick(); } });
-  const endDrag = () => { if (!dragging) return; dragging = false; film.classList.remove("dragging"); };
-  track.addEventListener("pointerup", endDrag);
-  track.addEventListener("pointercancel", endDrag);
+  chBtns.forEach((b) => b.addEventListener("click", () => tweenTo(CH[+b.dataset.i].jump)));
 
   // 键盘：←/→ 逐章，空格下一章（Shift+空格上一章），K 播放/暂停
   addEventListener("keydown", (e) => {

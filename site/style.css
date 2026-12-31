@@ -417,7 +417,7 @@ html { scroll-behavior: auto; }
 .film.live .ch-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .film.live .chapters { list-style: none; margin: 0; padding: 0; }
 .film.live .sub {
-  position: absolute; left: 50%; bottom: 92px; margin: 0; z-index: 3;
+  position: absolute; left: 50%; bottom: 82px; margin: 0; z-index: 3;
   width: max-content; max-width: min(92vw, 1100px); text-align: center; text-wrap: balance;
   font: 500 clamp(18px, 1.75vw, 27px)/1.45 var(--display); letter-spacing: .01em; color: var(--tx);
   padding: .3em .85em; border-radius: 14px;
@@ -425,14 +425,14 @@ html { scroll-behavior: auto; }
   box-shadow: 0 0 0 1px color-mix(in oklch, var(--tx) 6%, transparent);
   opacity: 0; pointer-events: none; will-change: transform, opacity;
 }
-.film.live .sub.lead { font-size: clamp(26px, 3.3vw, 52px); font-weight: 700; letter-spacing: -.01em; line-height: 1.25; bottom: 110px; }
+.film.live .sub.lead { font-size: clamp(26px, 3.3vw, 52px); font-weight: 700; letter-spacing: -.01em; line-height: 1.25; bottom: 102px; }
 .film[data-tone="dark"] .sub { color: #f4f4f4; background: rgb(0 0 0 / .35); box-shadow: none; }
 .film[data-tone="dark"] .sub.lead { background: none; }
 .film.live[data-layout="portrait"] .sub { top: 70px; bottom: auto; font-size: 17px; max-width: calc(100vw - 28px); }
-.film.live[data-layout="portrait"] .sub.lead { top: auto; bottom: 108px; font-size: 27px; }
+.film.live[data-layout="portrait"] .sub.lead { top: auto; bottom: 96px; font-size: 27px; }
 .sub .soon { display: inline-block; vertical-align: .15em; margin-left: .5em; font: 600 .55em/1 var(--font); padding: .45em .6em; border-radius: 99px; background: rgb(var(--key) / .35); color: var(--tx); letter-spacing: 0; }
 
-.hint { position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); margin: 0; font-size: 13px; color: #9a9a9a; letter-spacing: .04em; white-space: nowrap; pointer-events: none; }
+.hint { position: absolute; left: 50%; bottom: 74px; transform: translateX(-50%); margin: 0; font-size: 13px; color: #9a9a9a; letter-spacing: .04em; white-space: nowrap; pointer-events: none; }
 .film:not(.live) .hint { display: none; }
 
 /* 落版 */
@@ -446,47 +446,65 @@ html { scroll-behavior: auto; }
 .end .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 28px; }
 .end .fine { margin-top: 16px; font-size: 13px; color: var(--faint); }
 
-/* 进度条：像视频播放器的 scrubber */
+/* 底部悬浮章节胶囊导航 */
 .scrub {
-  position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; height: 64px;
-  display: flex; align-items: center; gap: 14px;
-  padding: 0 max(22px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(18px, env(safe-area-inset-left));
-  color: var(--tx); font-size: 13px; contain: layout style;
+  position: absolute; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); z-index: 6;
+  transform: translateX(-50%); max-width: calc(100vw - 24px);
+  display: inline-flex; align-items: center; gap: 3px; padding: 5px;
+  border-radius: 999px; color: var(--tx); font-size: 13px; contain: layout style;
+  background: color-mix(in oklch, var(--bg) 76%, transparent);
+  backdrop-filter: saturate(1.4) blur(16px); -webkit-backdrop-filter: saturate(1.4) blur(16px);
+  box-shadow: 0 10px 28px -10px rgb(0 0 0 / calc(var(--shadow-a) + .08)), 0 0 0 1px color-mix(in oklch, var(--tx) 10%, transparent);
+  transition: background-color .25s, color .25s, box-shadow .25s;
 }
-.scrub::before { content: ""; position: absolute; inset: -36px 0 0; z-index: -1; pointer-events: none; background: linear-gradient(transparent, color-mix(in oklch, var(--bg) 88%, transparent) 55%); }
-.film[data-tone="dark"] .scrub::before { background: linear-gradient(transparent, rgb(0 0 0 / .6) 55%); }
-.film[data-tone="dark"] .scrub { color: #ededed; }
+.film[data-tone="dark"] .scrub {
+  color: #efefef; background: rgb(24 24 24 / .74);
+  box-shadow: 0 12px 32px -10px rgb(0 0 0 / .65), 0 0 0 1px rgb(255 255 255 / .12);
+}
+.ch-nav { display: inline-flex; align-items: center; gap: 2px; }
+.ch-btn {
+  position: relative; overflow: hidden; border: 0; background: transparent; color: inherit; cursor: pointer;
+  height: 32px; padding: 0 13px; border-radius: 999px;
+  font: 500 13px/1 var(--font); white-space: nowrap;
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: background-color .18s, opacity .18s;
+}
+.ch-btn span { position: relative; z-index: 1; opacity: .52; transition: opacity .18s; }
+.ch-btn:hover { background: color-mix(in oklch, currentColor 6%, transparent); }
+.ch-btn:hover span { opacity: .92; }
+.ch-btn.done span { opacity: .66; }
+.ch-btn.on { background: color-mix(in oklch, currentColor 9%, transparent); }
+.ch-btn.on span { opacity: 1; font-weight: 600; }
+.ch-fill {
+  position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: color-mix(in oklch, currentColor 11%, transparent);
+  transform-origin: 0 50%; transform: scaleX(0); opacity: 0;
+  transition: opacity .2s;
+}
+.ch-btn.on .ch-fill { opacity: 1; }
+.scrub-label { display: none; font: 500 12.5px/1 var(--font); white-space: nowrap; padding: 0 4px 0 6px; opacity: .88; }
+.scrub-sep { width: 1px; height: 16px; margin: 0 3px; background: color-mix(in oklch, currentColor 14%, transparent); flex: none; }
 .play {
-  flex: none; width: 38px; height: 38px; border-radius: 50%; cursor: pointer; padding: 0;
-  display: grid; place-items: center; color: inherit;
-  border: 1px solid color-mix(in oklch, currentColor 30%, transparent); background: color-mix(in oklch, currentColor 6%, transparent);
-  transition: background-color .15s, transform .15s;
+  flex: none; width: 32px; height: 32px; border: 0; border-radius: 50%; cursor: pointer; padding: 0;
+  display: grid; place-items: center; color: inherit; background: transparent; opacity: .7;
+  transition: background-color .15s, opacity .15s, transform .15s;
 }
-.play:hover { background: color-mix(in oklch, currentColor 14%, transparent); }
-.play:active { transform: scale(.94); }
-.play svg { width: 18px; height: 18px; fill: currentColor; }
+.play:hover { background: color-mix(in oklch, currentColor 9%, transparent); opacity: 1; }
+.play:active { transform: scale(.92); }
+.film.playing .play { background: color-mix(in oklch, currentColor 11%, transparent); opacity: 1; }
+.play svg { width: 14px; height: 14px; fill: currentColor; }
 .play .i-pause, .film.playing .play .i-play { display: none; }
 .film.playing .play .i-pause { display: block; }
-.tc { flex: none; font: 500 12.5px/1 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; opacity: .85; }
-.tc-ch { display: none; font-family: var(--font); }
-.track { position: relative; flex: 1; height: 44px; cursor: pointer; touch-action: none; outline-offset: 2px; }
-.track .rail { position: absolute; left: 0; right: 0; top: 29px; height: 3px; border-radius: 3px; background: color-mix(in oklch, currentColor 20%, transparent); overflow: hidden; }
-.track .fill { position: absolute; inset: 0; background: currentColor; transform-origin: 0 50%; transform: scaleX(0); }
-.track .knob { position: absolute; left: -6.5px; top: 24px; width: 13px; height: 13px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px color-mix(in oklch, var(--bg) 60%, transparent); transition: scale .15s; }
-.film[data-tone="dark"] .track .knob { box-shadow: 0 0 0 3px rgb(0 0 0 / .4); }
-.track:hover .knob, .film.dragging .knob { scale: 1.25; }
-.tick { position: absolute; top: 0; left: calc(var(--at) * 100%); height: 40px; padding: 4px 8px 0 7px; white-space: nowrap; }
-.tick::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 4px; width: 1px; background: color-mix(in oklch, currentColor 26%, transparent); }
-.tick span { font: 500 12.5px/1 var(--font); opacity: .62; transition: opacity .2s; }
-.tick:hover span, .tick.on span { opacity: 1; }
-.tick.on span { font-weight: 650; }
-.tick:first-child::before { display: none; }
 @media (max-width: 720px) {
-  .tick span { display: none; }
-  .tick { padding: 0; }
-  .tc-ch { display: inline; }
-  .tc-dur { display: none; }
-  .scrub { gap: 10px; }
+  .scrub { padding: 5px 6px 5px 12px; gap: 4px; }
+  .ch-nav { gap: 6px; }
+  .ch-btn { width: 7px; height: 7px; padding: 0; background: color-mix(in oklch, currentColor 24%, transparent); transition: width .24s var(--ease), background-color .18s; }
+  .ch-btn.done { background: color-mix(in oklch, currentColor 42%, transparent); }
+  .ch-btn.on { width: 28px; background: color-mix(in oklch, currentColor 20%, transparent); }
+  .ch-btn span { display: none; }
+  .ch-fill { background: currentColor; opacity: 0; }
+  .ch-btn.on .ch-fill { opacity: .9; }
+  .scrub-label { display: inline; }
 }
 
 /* ---------- 第 1、2 章：圆顶小门（固定在黑场里，不跟深浅色） ---------- */
