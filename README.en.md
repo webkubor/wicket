@@ -9,7 +9,7 @@
 [![macOS 11+ Apple Silicon](https://img.shields.io/badge/macOS-11%2B%20Apple%20Silicon-111111.svg)](https://wicket.webkubor.online/en/#install)
 [![Agent MCP + Skill](https://img.shields.io/badge/Agent-MCP%20%2B%20Skill-111111.svg)](https://wicket.webkubor.online/en/#agent)
 
-**One Mac inbox for all your accounts. Copy sign-in codes from the message list, search across accounts and let Claude Code or Codex draft replies to selected mail.**
+**Mail across accounts is hard to keep track of, and giving an AI full inbox access is a lot to ask. Wicket brings your accounts into one Mac inbox. You can let Claude Code or Codex read only mail within a scope you approve and draft a reply for you to review and send.**
 
 [Download for Apple Silicon](https://wicket.webkubor.online/en/#install) · [Interactive demo](https://wicket.webkubor.online/en/#film) · [Quick Start](#quick-start) · [中文](README.md)
 
@@ -22,13 +22,13 @@ Free and open source · [MIT](LICENSE) · macOS 11+ · Chinese interface
   <img src="docs/assets/inbox-light.png" alt="Wicket's main window: two Gmail accounts and a 163 account on the left, All Inboxes in the middle with verification codes shown in the list, a GitHub sign-in code email open on the right">
 </picture>
 
-## Try it with one mailbox
+## Keep your inboxes together
 
-Add Gmail, QQ, 163 or 126, or [connect Feishu or Lark](docs/lark-mail.md) with the official CLI. Search for a service name in All Inboxes. If Wicket detects a sign-in code, click it to copy without opening the message. No AI setup required.
+Add Gmail, QQ, 163 or 126, or [connect Feishu or Lark](docs/lark-mail.md) with the official CLI. Search across accounts and click a sign-in code in the list to copy it. No AI setup is needed for mail, search or copying codes.
 
-## Let an agent draft support replies
+## Approve an agent for specific mail
 
-Connect your agent over MCP, the protocol it uses to call Wicket tools. Start with a test mailbox and a request like this:
+Connect your agent over MCP, the protocol it uses to call Wicket tools. For example, if support and personal mail share an inbox, start with a test mailbox and a request like this:
 
 > Request one hour of read and draft access to my test inbox. Filter incoming mail by recipient `support@example.org`. Summarize the latest request and draft a reply for review. Do not request direct sending.
 
@@ -52,7 +52,7 @@ These controls apply to Wicket’s MCP tools. An agent with unrestricted shell a
 
 [Connect an agent](#connect-an-agent-in-3-steps) · [Permission model](docs/agent-gate.md)
 
-## More features
+## Other features
 
 | Feature | What to try |
 | --- | --- |

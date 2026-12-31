@@ -9,7 +9,7 @@
 [![macOS 11+ Apple Silicon](https://img.shields.io/badge/macOS-11%2B%20Apple%20Silicon-111111.svg)](https://wicket.webkubor.online/#install)
 [![Agent MCP + Skill](https://img.shields.io/badge/Agent-MCP%20%2B%20Skill-111111.svg)](https://wicket.webkubor.online/#agent)
 
-**免费开源的 Mac 邮箱。多个账号一起搜，登录验证码点一下就能复制。还可以让 Claude Code 或 Codex 只看指定来信，帮你起草回复。**
+**Wicket 免费开源。多个邮箱混在一起难找，直接把邮箱交给 AI 又不放心。它把邮箱放进一个 Mac 收件箱；你可以只批准 Claude Code 或 Codex 读取指定范围的邮件、起草回复，再由你检查并点发送。**
 
 [下载 Mac 版](https://wicket.webkubor.online/#install) · [看交互演示](https://wicket.webkubor.online/#film) · [快速开始](#快速开始) · [Android 预览版](android/README.md) · [English](README.en.md)
 
@@ -20,13 +20,13 @@
   <img src="docs/assets/inbox-light.png" alt="Wicket 主界面：左边两个 Gmail 和一个 163，中间是全部收件箱，验证码直接显示在列表上，右边在读一封 GitHub 登录验证码邮件">
 </picture>
 
-## 先加一个邮箱试试
+## 多个邮箱放在一起
 
-可以添加 Gmail、QQ、163、126，也可以通过官方命令行[接入飞书或 Lark](docs/lark-mail.md)。在「全部收件箱」搜服务名，找到登录邮件，直接点列表里的验证码就能复制。日常收信、搜索和复制验证码都不需要接入 AI。
+支持 Gmail、QQ、163、126，也可以通过官方命令行[接入飞书或 Lark](docs/lark-mail.md)。在「全部收件箱」搜索邮件，点列表里的验证码即可复制。收信、搜索和复制验证码不需要接入 AI。
 
-## 只让 AI 帮忙回客服邮件
+## 只批准 AI 处理指定邮件
 
-假设客服邮件和私人邮件进了同一个邮箱。接入 Claude Code 或 Codex 后，可以这样说：
+例如，客服邮件和私人邮件进了同一个邮箱。接入 Claude Code 或 Codex 后，可以这样说：
 
 > 请申请 1 小时的读信和写草稿权限，只看测试邮箱里收件地址包含 `support@example.org` 的来信。概括最新一封的问题，写一封回复给我看。不要申请直接发信。
 
@@ -50,7 +50,7 @@
 
 [接入 Agent](#接入-agent3-步) · [授权规则和存储位置](docs/agent-gate.md)
 
-## 更多功能
+## 其他功能
 
 | 功能 | 怎么用 |
 | --- | --- |
