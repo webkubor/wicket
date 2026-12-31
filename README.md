@@ -9,7 +9,7 @@
 [![macOS 11+ Apple Silicon](https://img.shields.io/badge/macOS-11%2B%20Apple%20Silicon-111111.svg)](https://wicket.webkubor.online/#install)
 [![Agent MCP + Skill](https://img.shields.io/badge/Agent-MCP%20%2B%20Skill-111111.svg)](https://wicket.webkubor.online/#agent)
 
-**多个邮箱混在一起难找，直接把邮箱交给 AI 又不放心。Wicket 把邮箱放进一个 Mac 收件箱；你可以只批准 Claude Code 或 Codex 读取指定范围的邮件、起草回复，再由你检查并点发送。**
+**Wicket 免费开源。多个邮箱混在一起难找，直接把邮箱交给 AI 又不放心。它把邮箱放进一个 Mac 收件箱；你可以只批准 Claude Code 或 Codex 读取指定范围的邮件、起草回复，再由你检查并点发送。**
 
 [下载 Mac 版](https://wicket.webkubor.online/#install) · [看交互演示](https://wicket.webkubor.online/#film) · [快速开始](#快速开始) · [Android 预览版](android/README.md) · [English](README.en.md)
 
