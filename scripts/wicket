@@ -54,6 +54,7 @@ try:
     import wicket_downloads
     import wicket_library
     import wicket_replies
+    import wicket_send_hooks
 finally:
     sys.path.pop(0)
     sys.dont_write_bytecode = _previous_bytecode
@@ -3329,23 +3330,31 @@ def _replies_imap(acc: dict) -> tuple[list[dict], list[dict]]:
 
 
 def _replies_lark(acc: dict) -> tuple[list[dict], list[dict]]:
-    sent = lark_list(acc, "sent", REPLIES_SENT_SCAN)
-    ids = [r["uid"] for r in sent if r.get("uid")]
-    detail: dict[str, dict] = {}
-    if ids:  # 列表里没有收件人和 In-Reply-To，一次批量补齐（只读，不要 HTML 正文）
-        data = run_lark(["mail", "+messages", "--message-ids", ",".join(ids), "--html=false"],
-                        acc["lark_profile"], timeout=120) or {}
-        for m in (data.get("messages") or []) if isinstance(data, dict) else []:
-            if isinstance(m, dict) and m.get("message_id"):
-                detail[str(m["message_id"])] = m
-    for r in sent:
-        m = detail.get(r["uid"], {})
-        refs = m.get("references") or ""
-        r.update(to=_lark_people(m.get("to")), cc=_lark_people(m.get("cc")),
-                 in_reply_to=str(m.get("in_reply_to") or ""),
-                 references=" ".join(refs) if isinstance(refs, list) else str(refs),
-                 message_id=str(m.get("smtp_message_id") or ""))
-    return sent, lark_list(acc, "INBOX", REPLIES_INBOX_SCAN)
+    from concurrent.futures import ThreadPoolExecutor
+
+    def fetch_sent() -> list[dict]:
+        sent = lark_list(acc, "sent", REPLIES_SENT_SCAN)
+        ids = [r["uid"] for r in sent if r.get("uid")]
+        detail: dict[str, dict] = {}
+        if ids:  # 列表里没有收件人和 In-Reply-To，一次批量补齐（只读，不要 HTML 正文）
+            data = run_lark(["mail", "+messages", "--message-ids", ",".join(ids), "--html=false"],
+                            acc["lark_profile"], timeout=120) or {}
+            for m in (data.get("messages") or []) if isinstance(data, dict) else []:
+                if isinstance(m, dict) and m.get("message_id"):
+                    detail[str(m["message_id"])] = m
+        for r in sent:
+            m = detail.get(r["uid"], {})
+            refs = m.get("references") or ""
+            r.update(to=_lark_people(m.get("to")), cc=_lark_people(m.get("cc")),
+                     in_reply_to=str(m.get("in_reply_to") or ""),
+                     references=" ".join(refs) if isinstance(refs, list) else str(refs),
+                     message_id=str(m.get("smtp_message_id") or ""))
+        return sent
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sent_future = pool.submit(fetch_sent)
+        inbox_future = pool.submit(lark_list, acc, "INBOX", REPLIES_INBOX_SCAN)
+        return sent_future.result(), inbox_future.result()
 
 
 def _replies_agently(acc: dict) -> tuple[list[dict], list[dict]]:
@@ -3881,6 +3890,7 @@ def cmd_send(args: argparse.Namespace) -> int:
     if imap_acc:
         message = build_message(args.sender, args.to, args.cc, args.subject, body, extras)
         imap_send(imap_acc, message)
+        wicket_send_hooks.after_cli_send(args.sender, args.to, args.subject, gate_drafts_dir())
         if args.json:
             print(json.dumps({"ok": True}, ensure_ascii=False))
         else:
@@ -3888,6 +3898,7 @@ def cmd_send(args: argparse.Namespace) -> int:
         return 0
     if agent_acc:
         agently_send(args.sender, args.to, args.cc, args.subject, body, files)
+        wicket_send_hooks.after_cli_send(args.sender, args.to, args.subject, gate_drafts_dir())
         if args.json:
             print(json.dumps({"ok": True}, ensure_ascii=False))
         else:
@@ -3895,6 +3906,7 @@ def cmd_send(args: argparse.Namespace) -> int:
         return 0
     if lark_acc:
         lark_send(lark_acc, args.to, args.cc, args.subject, body, files)
+        wicket_send_hooks.after_cli_send(args.sender, args.to, args.subject, gate_drafts_dir())
         if args.json:
             print(json.dumps({"ok": True}, ensure_ascii=False))
         else:
@@ -3935,6 +3947,7 @@ def cmd_send(args: argparse.Namespace) -> int:
         raise WicketError(f"SMTP 发信失败（{type(exc).__name__}）") from None
     if refused:
         raise WicketError("部分收件人被拒收，请核实投递结果后再重试")
+    wicket_send_hooks.after_cli_send(args.sender, args.to, args.subject, gate_drafts_dir())
     if args.json:
         print(json.dumps({"ok": True}, ensure_ascii=False))
         return 0
